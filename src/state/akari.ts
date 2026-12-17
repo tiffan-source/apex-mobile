@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useMemo, useRef } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   isWriteTool,
   permissionRequestOf,
@@ -11,6 +11,7 @@ import {
   AKARI_TEXTS,
   isPendingMessage,
   pendingMessage,
+  sendRefusal,
   toThreadMessages,
   upsertRegisteredMessage,
   type ThreadMessage,
@@ -46,7 +47,12 @@ export type AkariConversation = {
   readonly permission: PermissionRequest | null;
   /** Le dernier tour a été interrompu (IA indisponible…) : la personne peut renvoyer son message. */
   readonly interrupted: boolean;
-  /** Envoie un message ; vrai s'il est parti. */
+  /**
+   * Ce que dit Akari quand le compte ne lui permet pas de répondre (quota épuisé, aucun droit) : une réplique en
+   * fin de fil, qui s'efface à l'envoi suivant. Le serveur reste seul juge : l'envoi n'est jamais fermé d'ici.
+   */
+  readonly quota: string | null;
+  /** Envoie un message ; vrai s'il est parti. Refusé, il revient dans la zone de réponse. */
   readonly send: (text: string) => Promise<boolean>;
   /** Accepte ou refuse ce qu'Akari propose. */
   readonly respond: (granted: boolean) => Promise<void>;
@@ -64,6 +70,9 @@ export function useAkari(objectiveId: string, enabled: boolean): AkariConversati
   const sequence = useRef(0);
   /** Les envois et réponses en route : l'état n'est pas interrogé pendant ce temps. */
   const sending = useRef(0);
+  /** La réplique d'Akari sur le quota, et la conversation où elle a été dite. */
+  const [refused, setRefused] = useState<{ readonly key: string; readonly text: string } | null>(null);
+  const conversationKey = `${userId ?? ''}/${objectiveId}`;
 
   /** Un état du workflow arrive : son dernier message rejoint le fil, sans recharger la conversation. */
   const absorb = useCallback(
@@ -144,6 +153,8 @@ export function useAkari(objectiveId: string, enabled: boolean): AkariConversati
       if (!message) return false;
       sequence.current += 1;
       const pending = pendingMessage(message, sequence.current);
+      // Un nouvel envoi : ce qu'Akari disait du quota s'efface, le serveur dira ce qu'il en est maintenant.
+      setRefused(null);
       queryClient.setQueryData<ThreadMessage[]>(messagesKey, (current) => [...(current ?? []), pending]);
       const previous = queryClient.getQueryData<WorkflowState>(stateKey);
       const result = await post(async () => {
@@ -165,9 +176,14 @@ export function useAkari(objectiveId: string, enabled: boolean): AkariConversati
           (current ?? []).filter((item) => item.id !== pending.id),
         );
         if (previous) queryClient.setQueryData<WorkflowState>(stateKey, previous);
-        announcements.report(
-          result.error.code === 'WORKFLOW_BUSY' ? AKARI_TEXTS.busy : AKARI_TEXTS.startConversation,
-        );
+        const refusal = sendRefusal(result.error);
+        if (refusal.kind === 'reply') {
+          // Le quota : Akari le dit dans le fil, qui ne se lit pas à voix haute de lui-même.
+          setRefused({ key: conversationKey, text: refusal.text });
+          announcements.announce(refusal.text);
+        } else {
+          announcements.report(refusal.text);
+        }
         void workflow.refetch();
         return false;
       }
@@ -177,6 +193,7 @@ export function useAkari(objectiveId: string, enabled: boolean): AkariConversati
     [
       announcements,
       assistant,
+      conversationKey,
       messagesKey,
       objectiveId,
       post,
@@ -243,6 +260,7 @@ export function useAkari(objectiveId: string, enabled: boolean): AkariConversati
     activity: state?.activity,
     permission: status === 'awaiting-permission' ? permissionRequestOf(state?.pendingToolCall ?? null) : null,
     interrupted: status === 'ready' && state?.lastError != null,
+    quota: refused?.key === conversationKey ? refused.text : null,
     send,
     respond,
     reload: () => {

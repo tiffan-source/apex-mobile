@@ -10,6 +10,12 @@ export type FieldIssue = {
   readonly message: string;
 };
 
+/**
+ * Le détail d'un refus quand c'est un objet, propre à son code (`AKARI_QUOTA_EXCEEDED` : la limite, la fenêtre…).
+ * Il vient du serveur tel quel : chaque champ se vérifie avant de servir.
+ */
+export type FailureFacts = Readonly<Record<string, unknown>>;
+
 export type Failure = {
   /** Le code stable : `TASK_NOT_FOUND`, `INVALID_CREDENTIALS`, `NETWORK_UNREACHABLE`… */
   readonly code: string;
@@ -17,8 +23,21 @@ export type Failure = {
   readonly message: string;
   /** Le statut HTTP de la réponse, quand il y en a une. */
   readonly status?: number;
-  readonly details?: readonly FieldIssue[];
+  /** Le détail du refus, comme Apex Brain le rend : les champs refusés, ou un objet propre au code. */
+  readonly details?: readonly FieldIssue[] | FailureFacts;
 };
+
+/** Les champs refusés d'un échec (`VALIDATION_ERROR`) ; aucun s'il ne les détaille pas. */
+export function fieldIssuesOf(failure: Failure): readonly FieldIssue[] {
+  const { details } = failure;
+  return Array.isArray(details) ? (details as readonly FieldIssue[]) : [];
+}
+
+/** Le détail d'un échec quand c'est un objet ; null s'il n'en a pas, ou s'il détaille des champs. */
+export function factsOf(failure: Failure): FailureFacts | null {
+  const { details } = failure;
+  return details !== undefined && !Array.isArray(details) ? (details as FailureFacts) : null;
+}
 
 export type Result<T> =
   { readonly success: true; readonly data: T } | { readonly success: false; readonly error: Failure };

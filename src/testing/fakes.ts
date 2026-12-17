@@ -8,7 +8,8 @@ import type {
 } from '@/domain/akari/assistant';
 import type { ObjectivesSnapshot } from '@/domain/objectives/objective';
 import { EMPTY_SNAPSHOT } from '@/domain/objectives/objective';
-import { fail, ok, type Result } from '@/domain/shared/result';
+import type { AkariQuotaWindow } from '@/domain/akari/quota';
+import { fail, ok, type Failure, type Result } from '@/domain/shared/result';
 import type { Session, User } from '@/domain/session/user';
 import type { ObjectivesCache } from '@/application/objectives/objectives-cache';
 import type { AssistantGateway, Conversation } from '@/application/ports/assistant-gateway';
@@ -99,9 +100,32 @@ export const ALICE: User = { id: 'u-alice', name: 'Alice Martin', email: 'alice@
 const STATUS_OF_CODE: Readonly<Record<string, number>> = {
   INVALID_SESSION: 401,
   VALIDATION_ERROR: 400,
+  FORBIDDEN: 403,
+  AKARI_QUOTA_EXCEEDED: 403,
+  WORKFLOW_BUSY: 409,
   TOO_MANY_REQUESTS: 429,
   UNKNOWN_ERROR: 500,
 };
+
+/** Le refus d'Apex Brain quand le quota d'Akari est épuisé : `403 AKARI_QUOTA_EXCEEDED`, avec son détail. */
+export function quotaExceeded(quota: {
+  readonly limit: number;
+  readonly used?: number;
+  readonly window: AkariQuotaWindow;
+  readonly resetsAt?: string | null;
+}): Failure {
+  return {
+    code: 'AKARI_QUOTA_EXCEEDED',
+    message: `Akari message quota exceeded (${quota.used ?? quota.limit}/${quota.limit}, window ${quota.window})`,
+    status: 403,
+    details: {
+      limit: quota.limit,
+      used: quota.used ?? quota.limit,
+      window: quota.window,
+      resetsAt: quota.resetsAt ?? null,
+    },
+  };
+}
 
 /** L'authentification d'Apex Brain, en mémoire. */
 export class InMemoryAuthGateway implements AuthGateway {
@@ -194,7 +218,8 @@ export class ScriptedAssistantGateway implements AssistantGateway {
   readonly upcoming: WorkflowState[] = [];
   /** Les prochaines lectures de l'état échouent avec ces codes, dans l'ordre. */
   readonly stateFailures: string[] = [];
-  nextSendFailure: string | null = null;
+  /** Le prochain envoi est refusé : par ce code, ou par ce refus entier (son statut, son détail). */
+  nextSendFailure: string | Failure | null = null;
   /** Les lectures de l'état retenues : chacune rend l'état du moment où le serveur l'a traitée. */
   private heldStates: (() => void)[] | null = null;
   /** Les envois retenus (un message, une réponse à une demande d'accord), comme un serveur qui tarde à répondre. */
@@ -239,9 +264,13 @@ export class ScriptedAssistantGateway implements AssistantGateway {
     this.calls.push(`send:${message}`);
     await this.heldPosts?.promise;
     if (this.nextSendFailure) {
-      const code = this.nextSendFailure;
+      const refusal = this.nextSendFailure;
       this.nextSendFailure = null;
-      return fail({ code, message: 'refusé', status: 409 });
+      return fail(
+        typeof refusal === 'string'
+          ? { code: refusal, message: 'refusé', status: STATUS_OF_CODE[refusal] ?? 409 }
+          : refusal,
+      );
     }
     this.state = processingState(objectiveId, 'saving-message');
     return ok(this.state);

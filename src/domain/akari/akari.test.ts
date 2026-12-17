@@ -28,6 +28,7 @@ import {
   INVITATION_REPLY_ID,
   PERMISSION_REPLY_ID,
   JOURNAL_REPLY_ID,
+  QUOTA_REPLY_ID,
   buildReplies,
   pendingMessage,
   statusLine,
@@ -251,6 +252,34 @@ describe('la conversation', () => {
     ]);
     expect(replies[1]).toMatchObject({ speaker: 'akari', journal: ["J'ai noté ton message."], actions: [] });
     expect(buildReplies({ messages: [], invitation: null, journal: [], permission: null })).toEqual([]);
+  });
+
+  it('pose en fin de fil ce qu’Akari dit du quota, sans bouton', () => {
+    const quota = 'Ton compte me permet 3 réponses, et je te les ai données.';
+    const replies = buildReplies({
+      messages: [
+        { id: 'm1', speaker: 'personne', text: 'Salut', createdAt: at(1) },
+        { id: 'm2', speaker: 'akari', text: 'Bonjour.', createdAt: at(2) },
+      ],
+      invitation: null,
+      permission: null,
+      quota,
+    });
+
+    expect(replies.map((reply) => reply.id)).toEqual(['m1', 'm2', QUOTA_REPLY_ID]);
+    expect(replies[2]).toEqual({
+      id: QUOTA_REPLY_ID,
+      speaker: 'akari',
+      text: quota,
+      markdown: false,
+      pending: false,
+      actions: [],
+    });
+    expect(
+      buildReplies({ messages: [], invitation: null, permission: null, quota: null }).map(
+        (reply) => reply.id,
+      ),
+    ).toEqual([]);
   });
 
   it('écrit la ligne d’état', () => {

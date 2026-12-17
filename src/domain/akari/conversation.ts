@@ -8,12 +8,15 @@ import {
   type PermissionRequest,
   type WorkflowActivity,
 } from './assistant';
+import { isAkariRefusal, quotaReply, type LocalClock } from './quota';
+import type { Failure } from '../shared/result';
 import { typeset, typesetTexts } from '../shared/typography';
 
 /*
  * La conversation avec Akari, telle que l'écran la montre : les messages (dans l'ordre, dédoublonnés), le
  * message que la personne vient d'envoyer (optimiste, jusqu'à ce que le workflow l'enregistre), puis
- * l'invitation d'Akari, le journal du tour en cours, sa demande d'accord, et la ligne d'état.
+ * l'invitation d'Akari, le journal du tour en cours, sa demande d'accord, ce qu'il dit quand le compte ne lui
+ * permet pas de répondre, et la ligne d'état.
  */
 
 /** Qui parle : la personne, ou Akari. */
@@ -105,7 +108,10 @@ export function upsertRegisteredMessage(
 /** Une action sous une réplique. */
 export type ReplyAction = { readonly id: string; readonly label: string };
 
-/** Une réplique du fil : un message, l'invitation d'Akari, le journal de son tour, ou sa demande d'accord. */
+/**
+ * Une réplique du fil : un message, l'invitation d'Akari, le journal de son tour, sa demande d'accord, ou ce qu'il
+ * dit quand le compte ne lui permet pas de répondre.
+ */
 export type Reply = {
   readonly id: string;
   readonly speaker: Speaker;
@@ -125,18 +131,21 @@ export type Reply = {
 export const INVITATION_REPLY_ID = 'akari-invitation';
 export const JOURNAL_REPLY_ID = 'akari-journal';
 export const PERMISSION_REPLY_ID = 'akari-demande';
+export const QUOTA_REPLY_ID = 'akari-quota';
 export const ACCEPT_ACTION = 'accepter';
 export const DECLINE_ACTION = 'pas-maintenant';
 
 /**
  * Les répliques : les messages, puis l'invitation d'Akari, le journal du tour en cours et sa demande d'accord,
- * avec leurs boutons.
+ * avec leurs boutons ; en fin de fil, ce qu'Akari dit quand le compte ne lui permet pas de répondre.
  */
 export function buildReplies(input: {
   messages: readonly ThreadMessage[];
   invitation: AkariInvitation | null;
   journal?: readonly string[];
   permission: PermissionRequest | null;
+  /** La phrase d'Akari quand le dernier message a été refusé faute de quota ou de droit ; sinon null. */
+  quota?: string | null;
   stageTitleOf?: (id: string) => string | undefined;
 }): Reply[] {
   const replies: Reply[] = input.messages.map((message) => ({
@@ -182,6 +191,16 @@ export function buildReplies(input: {
       ],
     });
   }
+  if (input.quota) {
+    replies.push({
+      id: QUOTA_REPLY_ID,
+      speaker: 'akari',
+      text: input.quota,
+      markdown: false,
+      pending: false,
+      actions: [],
+    });
+  }
   return replies;
 }
 
@@ -194,8 +213,34 @@ export const AKARI_TEXTS = typesetTexts({
   loadConversation: "Je n'ai pas pu retrouver notre conversation. Vérifie ta connexion, puis réessaie.",
   startConversation: "Je n'arrive pas à te répondre pour l'instant. Vérifie ta connexion, puis réessaie.",
   busy: 'Akari finit de te répondre. Attends un instant, puis renvoie ton message.',
+  messageTooLong: 'Ton message est trop long. Raccourcis-le, puis réessaie.',
+  tooManyMessages: 'Beaucoup de messages à la suite. Attends une minute, puis réessaie.',
   permissionGone: "Cette proposition n'attend plus ta réponse. Akari est passé à la suite.",
 } as const);
+
+/**
+ * Ce que l'écran fait d'un message refusé. Le compte ne permet pas à Akari de répondre (quota épuisé, aucun
+ * droit) : Akari le dit dans le fil, là où la personne regarde (`reply`). Tout autre refus est signalé dans la
+ * note en haut de l'écran (`report`). Dans les deux cas, le message revient dans la zone de réponse.
+ */
+export type SendRefusal =
+  { readonly kind: 'reply'; readonly text: string } | { readonly kind: 'report'; readonly text: string };
+
+/** La phrase qui répond à un message refusé, d'après le code du serveur : jamais son message technique. */
+export function sendRefusal(failure: Failure, now: Date = new Date(), clock?: LocalClock): SendRefusal {
+  if (isAkariRefusal(failure)) return { kind: 'reply', text: quotaReply(failure, now, clock) };
+  switch (failure.code) {
+    case 'WORKFLOW_BUSY':
+      return { kind: 'report', text: AKARI_TEXTS.busy };
+    case 'VALIDATION_ERROR':
+    case 'PAYLOAD_TOO_LARGE':
+      return { kind: 'report', text: AKARI_TEXTS.messageTooLong };
+    case 'TOO_MANY_REQUESTS':
+      return { kind: 'report', text: AKARI_TEXTS.tooManyMessages };
+    default:
+      return { kind: 'report', text: AKARI_TEXTS.startConversation };
+  }
+}
 
 /** La ligne d'état, sous la conversation (dite aux lecteurs d'écran). */
 export function statusLine(input: {

@@ -1,4 +1,5 @@
 import type { AccessTokenProvider } from '@/application/ports/auth-gateway';
+import { akariQuotaOf } from '@/domain/akari/quota';
 import { HttpAssistantGateway } from '../apex-brain/http-assistant-gateway';
 import { HttpAuthGateway } from '../apex-brain/http-auth-gateway';
 import { HttpObjectivesGateway } from '../apex-brain/http-objectives-gateway';
@@ -143,6 +144,26 @@ describe('le client d’Apex Brain', () => {
     });
     expect(failureOf(502, 'Bad gateway').code).toBe('UNKNOWN_ERROR');
     expect(failureOf(418, null).code).toBe('UNREADABLE_RESPONSE');
+  });
+
+  it('garde le détail d’un refus quand c’est un objet, et rien d’autre', () => {
+    const details = { limit: 3, used: 3, window: 'total', resetsAt: null };
+    expect(
+      failureOf(403, { error: { code: 'AKARI_QUOTA_EXCEEDED', message: 'Quota exceeded', details } }),
+    ).toEqual({ code: 'AKARI_QUOTA_EXCEEDED', message: 'Quota exceeded', status: 403, details });
+    // Ni un texte, ni une liste sans champ lisible ne passent pour un détail.
+    expect(failureOf(403, { error: { code: 'FORBIDDEN', message: 'No', details: 'nope' } })).toEqual({
+      code: 'FORBIDDEN',
+      message: 'No',
+      status: 403,
+    });
+    expect(
+      failureOf(400, { error: { code: 'VALIDATION_ERROR', message: 'Invalid', details: [42] } }),
+    ).toEqual({
+      code: 'VALIDATION_ERROR',
+      message: 'Invalid',
+      status: 400,
+    });
   });
 });
 
@@ -290,6 +311,33 @@ describe('les passerelles', () => {
     expect(received[0]).toMatchObject({
       url: '/v2/objectives/o/assistant/permission',
       body: { granted: true, toolCallId: 'c1' },
+    });
+  });
+
+  it('rend le quota d’Akari épuisé avec son détail, que le domaine sait lire', async () => {
+    const { received, transport } = server(() =>
+      json(403, {
+        error: {
+          code: 'AKARI_QUOTA_EXCEEDED',
+          message: 'Akari message quota exceeded (10/10, window month)',
+          details: { limit: 10, used: 10, window: 'month', resetsAt: '2027-01-01T00:00:00.000Z' },
+        },
+      }),
+    );
+    const gateway = new HttpAssistantGateway(
+      createApexClient({ baseUrl: BASE, tokens: new FakeTokens(), fetch: transport }),
+    );
+    const result = await gateway.sendMessage('o', 'Encore une question');
+    expect(received[0]).toMatchObject({
+      method: 'POST',
+      url: '/v2/objectives/o/assistant/messages',
+      body: { message: 'Encore une question' },
+    });
+    expect(!result.success && akariQuotaOf(result.error)).toEqual({
+      limit: 10,
+      used: 10,
+      window: 'month',
+      resetsAt: new Date('2027-01-01T00:00:00.000Z'),
     });
   });
 

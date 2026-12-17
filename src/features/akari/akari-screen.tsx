@@ -134,6 +134,7 @@ function AkariConversationScreen({
     invitation,
     journal: journalLines(akari.activity),
     permission: akari.permission,
+    quota: akari.quota,
     stageTitleOf,
   });
 
@@ -158,7 +159,10 @@ function AkariConversationScreen({
     const message = text.trim();
     if (!message || !akari.ready) return false;
     setSpoke(true);
-    return akari.send(message);
+    const sent = await akari.send(message);
+    // Refusé, le message n'a rien dit : l'invitation revient, comme un message écrit revient dans la zone de réponse.
+    if (!sent) setSpoke(false);
+    return sent;
   };
 
   const act = (reply: Reply | undefined, actionId: string) => {
