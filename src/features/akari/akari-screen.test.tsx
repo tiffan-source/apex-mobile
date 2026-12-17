@@ -1,7 +1,7 @@
 import { focusManager } from '@tanstack/react-query';
 import { act, fireEvent, screen, waitFor } from 'expo-router/testing-library';
 import { AppState, type AppStateStatus } from 'react-native';
-import { awaitingPermission, processingState, quotaExceeded, readyState } from '@/testing/fakes';
+import { ALICE, awaitingPermission, processingState, quotaExceeded, readyState } from '@/testing/fakes';
 import { createTestApp, renderApp, type TestApp } from '@/testing/test-app';
 import { quotaReply } from '@/domain/akari/quota';
 import { typeset } from '@/domain/shared/typography';
@@ -244,6 +244,30 @@ describe('Akari', () => {
     ).toBeOnTheScreen();
     expect(screen.getByText(phrase)).toBeOnTheScreen();
     expect(screen.getByDisplayValue('Une quatrième question')).toBeOnTheScreen();
+  });
+
+  it('un compte passé premium n’a ni à se reconnecter, ni à renvoyer son message', async () => {
+    const app = createTestApp();
+    piano(app);
+    await renderApp(app, '/objectifs/o1/akari');
+    await fireEvent.changeText(await screen.findByLabelText('Réponds à Akari'), 'Une quatrième question');
+    // Le quota du compte standard est épuisé ; depuis, le compte est passé premium, mais son jeton ne le dit pas.
+    app.assistant.nextSendFailure = quotaExceeded({ limit: 3, window: 'total' });
+    app.auth.setRoles(ALICE.id, ['standard', 'premium']);
+
+    await fireEvent.press(screen.getByTestId('composeur-envoyer'));
+
+    // La session se renouvelle une fois, et le message repart seul : la personne ne voit qu'un envoi.
+    expect(await screen.findByText('Akari note ton message…')).toBeOnTheScreen();
+    await waitFor(() =>
+      expect(app.assistant.calls.filter((call) => call === 'send:Une quatrième question')).toHaveLength(2),
+    );
+    expect(app.auth.calls.filter((call) => call === 'refresh')).toHaveLength(1);
+    expect(app.services.session.user?.roles).toEqual(['standard', 'premium']);
+    expect(
+      screen.queryByText('Ton compte me permet 3 réponses, et je te les ai données.'),
+    ).not.toBeOnTheScreen();
+    expect(screen.queryByDisplayValue('Une quatrième question')).not.toBeOnTheScreen();
   });
 
   it('donne le moment du retour quand le quota se compte par jour ou par mois', async () => {

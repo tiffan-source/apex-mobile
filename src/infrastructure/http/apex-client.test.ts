@@ -345,15 +345,43 @@ describe('les passerelles', () => {
     const { received, transport } = server((request) =>
       request.url.endsWith('/logout')
         ? new Response(null, { status: 204 })
-        : json(200, { id: 'u', name: 'Alice', email: 'alice@apex.test' }),
+        : json(200, { id: 'u', name: 'Alice', email: 'alice@apex.test', roles: ['standard'] }),
     );
     const gateway = new HttpAuthGateway(createApexClient({ baseUrl: BASE, fetch: transport }));
     expect(await gateway.me('jeton-x')).toEqual({
       success: true,
-      data: { id: 'u', name: 'Alice', email: 'alice@apex.test' },
+      data: { id: 'u', name: 'Alice', email: 'alice@apex.test', roles: ['standard'] },
     });
     expect(await gateway.logout('jeton-x')).toEqual({ success: true, data: undefined });
     expect(received.map((item) => item.authorization)).toEqual(['Bearer jeton-x', 'Bearer jeton-x']);
+  });
+
+  it('lit les rôles de la personne à la connexion, à l’inscription et au renouvellement', async () => {
+    const session = { accessToken: 'a', refreshToken: 'r', expiresAt: '2026-12-17T10:00:00.000Z' };
+    const person = (roles: unknown) => ({ id: 'u', name: 'Alice', email: 'alice@apex.test', roles });
+    const { received, transport } = server((request) => {
+      if (request.url.endsWith('/login')) return json(200, { user: person(['standard']), session });
+      if (request.url.endsWith('/register')) return json(201, { user: person(['standard']), session: null });
+      // Un rôle que ce client ne connaît pas encore, et un rôle en double : le premier est ignoré.
+      return json(200, { user: person(['premium', 'beta', 'standard', 'premium']), session });
+    });
+    const gateway = new HttpAuthGateway(createApexClient({ baseUrl: BASE, fetch: transport }));
+    const credentials = { email: 'alice@apex.test', password: 'secret1' };
+
+    const signedIn = await gateway.login(credentials);
+    expect(signedIn.success && signedIn.data.user.roles).toEqual(['standard']);
+    const registered = await gateway.register(credentials);
+    expect(registered.success && registered.data).toEqual({
+      user: { id: 'u', name: 'Alice', email: 'alice@apex.test', roles: ['standard'] },
+      session: null,
+    });
+    const renewed = await gateway.refresh('r');
+    expect(renewed.success && renewed.data.user.roles).toEqual(['standard', 'premium']);
+    expect(received.map(({ method, url }) => `${method} ${url}`)).toEqual([
+      'POST /v2/auth/login',
+      'POST /v2/auth/register',
+      'POST /v2/auth/refresh',
+    ]);
   });
 });
 
@@ -375,11 +403,24 @@ describe('la configuration', () => {
   it('relit la session du coffre, ou repart sans', () => {
     const stored = {
       session: { accessToken: 'a', refreshToken: 'r', expiresAt: '2026-10-25T21:00:00.000Z' },
-      user: { id: 'u', name: 'Alice', email: 'alice@apex.test' },
+      user: { id: 'u', name: 'Alice', email: 'alice@apex.test', roles: ['standard', 'premium'] },
     };
     expect(parseStoredSession(JSON.stringify(stored))).toEqual(stored);
     expect(parseStoredSession('{"session":{}}')).toBeNull();
     expect(parseStoredSession('pas du json')).toBeNull();
     expect(parseStoredSession(null)).toBeNull();
+  });
+
+  it('relit sans rôle une session retenue avant les rôles, et ignore un rôle inconnu', () => {
+    const session = { accessToken: 'a', refreshToken: 'r', expiresAt: '2026-10-25T21:00:00.000Z' };
+    const person = { id: 'u', name: 'Alice', email: 'alice@apex.test' };
+    expect(parseStoredSession(JSON.stringify({ session, user: person }))?.user).toEqual({
+      ...person,
+      roles: [],
+    });
+    expect(
+      parseStoredSession(JSON.stringify({ session, user: { ...person, roles: ['beta', 'admin'] } }))?.user
+        .roles,
+    ).toEqual(['admin']);
   });
 });

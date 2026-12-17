@@ -1,5 +1,5 @@
 import { ok, type Failure, type Result } from '@/domain/shared/result';
-import { expiresSoon, type User } from '@/domain/session/user';
+import { expiresSoon, sameRoles, type User } from '@/domain/session/user';
 import type { AccessTokenProvider, AuthGateway, Credentials, SignedIn } from '../ports/auth-gateway';
 import { SYSTEM_CLOCK, type Clock, type StoredSession, type TokenStore } from '../ports/platform';
 import { ObservableValue } from '../shared/observable-value';
@@ -29,6 +29,9 @@ const RENEW_MARGIN_MS = 60_000;
 /** Après un renouvellement qui n'a pas abouti, le suivant attend un peu : le serveur limite ces demandes. */
 const RETRY_AFTER_MS = 5_000;
 
+/** Des rôles lus chez le serveur il y a moins longtemps sont tenus pour à jour : on ne renouvelle pas pour eux. */
+const FRESH_ROLES_MS = 60_000;
+
 /** Le serveur refuse le jeton de renouvellement (expiré, révoqué, illisible) : la session ne vaut plus. */
 function refusesSession(failure: Failure): boolean {
   return (
@@ -53,6 +56,8 @@ export class SessionManager implements AccessTokenProvider {
   private renewedAt: number | null = null;
   /** L'instant du dernier renouvellement qui n'a pas abouti (réseau, serveur), à l'horloge de l'appareil. */
   private failedAt: number | null = null;
+  /** L'instant où le serveur a émis le jeton en cours, avec les rôles du moment (connexion, renouvellement). */
+  private rolesReadAt: number | null = null;
   /** Les écritures du coffre, dans l'ordre : une fermeture n'est jamais suivie d'une écriture plus ancienne. */
   private vault: Promise<void> = Promise.resolve();
   private readonly endListeners = new Set<() => void>();
@@ -98,6 +103,7 @@ export class SessionManager implements AccessTokenProvider {
     const result = await this.deps.auth.login(credentials);
     if (!result.success) return result;
     this.begin(result.data);
+    this.rolesReadAt = this.now();
     await this.keep(result.data);
     return ok(result.data.user);
   }
@@ -109,6 +115,7 @@ export class SessionManager implements AccessTokenProvider {
     const { user, session } = result.data;
     if (!session) return ok({ user, awaitingConfirmation: true });
     this.begin({ user, session });
+    this.rolesReadAt = this.now();
     await this.keep({ user, session });
     return ok({ user, awaitingConfirmation: false });
   }
@@ -135,6 +142,22 @@ export class SessionManager implements AccessTokenProvider {
     return generation === this.generation ? (this.stored?.session.accessToken ?? null) : null;
   }
 
+  /**
+   * Renouvelle la session sans attendre son échéance, pour prendre des rôles neufs : Apex Brain les lit dans le
+   * jeton, un rôle donné ou retiré ne compte donc qu'au renouvellement. Rend la personne telle que le serveur la
+   * décrit alors, ou null si rien n'a pu être renouvelé (pas de session, pas de réseau, session refusée).
+   *
+   * Un jeton émis il y a moins d'une minute porte déjà les rôles du moment : il n'est pas renouvelé, et la
+   * personne est rendue telle quelle. Des refus à la suite ne font donc pas une demande chacun.
+   */
+  async renew(): Promise<User | null> {
+    if (!this.stored) return null;
+    if (this.rolesReadAt !== null && this.now() - this.rolesReadAt < FRESH_ROLES_MS) return this.user;
+    const generation = this.generation;
+    const token = await this.refresh();
+    return token && generation === this.generation ? this.user : null;
+  }
+
   async renewAfterRejection(rejectedToken: string): Promise<string | null> {
     const stored = this.stored;
     // Le jeton d'une session fermée depuis : sa requête ne repart jamais avec une autre session.
@@ -152,7 +175,11 @@ export class SessionManager implements AccessTokenProvider {
     if (generation !== this.generation || !this.stored) return;
     if (me.success) {
       const { user } = this.stored;
-      if (me.data.name !== user.name || me.data.email !== user.email) {
+      if (
+        me.data.name !== user.name ||
+        me.data.email !== user.email ||
+        !sameRoles(me.data.roles, user.roles)
+      ) {
         await this.keep({ user: me.data, session: this.stored.session });
       }
       return;
@@ -185,6 +212,7 @@ export class SessionManager implements AccessTokenProvider {
       if (generation !== this.generation) return null;
       if (result.success) {
         this.renewedAt = this.now();
+        this.rolesReadAt = this.renewedAt;
         this.failedAt = null;
         await this.keep(result.data);
         return generation === this.generation ? result.data.session.accessToken : null;
@@ -207,6 +235,7 @@ export class SessionManager implements AccessTokenProvider {
     this.refreshing = null;
     this.renewedAt = null;
     this.failedAt = null;
+    this.rolesReadAt = null;
   }
 
   private async keep(signedIn: SignedIn): Promise<void> {
@@ -225,6 +254,7 @@ export class SessionManager implements AccessTokenProvider {
     this.refreshing = null;
     this.renewedAt = null;
     this.failedAt = null;
+    this.rolesReadAt = null;
     await this.inVault((tokens) => tokens.clear());
     this.state.set({ status: 'signed-out', ended });
     this.endListeners.forEach((listener) => listener());

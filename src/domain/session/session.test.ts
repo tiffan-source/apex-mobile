@@ -1,6 +1,6 @@
 import { CLIENT_ERRORS } from '../shared/result';
 import { AUTH_FORM_MESSAGES, AUTH_SERVER_MESSAGES, authReport, validateCredentials } from './auth';
-import { expiresSoon, identityOf } from './user';
+import { expiresSoon, hasRole, highestRole, identityOf, parseRoles, sameRoles } from './user';
 
 describe('les identifiants', () => {
   it('demandent une adresse complète et un mot de passe assez long', () => {
@@ -71,7 +71,32 @@ describe('les réponses du serveur', () => {
 
 describe('la personne et sa session', () => {
   it('se nomme par son nom, sinon son adresse', () => {
-    expect(identityOf({ id: '1', name: ' ', email: 'anlyou@apex.fr' })).toBe('anlyou@apex.fr');
+    expect(identityOf({ id: '1', name: ' ', email: 'anlyou@apex.fr', roles: [] })).toBe('anlyou@apex.fr');
+  });
+
+  it('ne garde que les rôles que ce client connaît, une fois chacun', () => {
+    expect(parseRoles(['premium', 'standard', 'premium'])).toEqual(['standard', 'premium']);
+    // Un rôle que le serveur ajouterait un jour, ou une valeur qui n'en est pas un : ignorés sans panne.
+    expect(parseRoles(['admin', 'superadmin', 42, null])).toEqual(['admin']);
+    for (const value of [undefined, null, 'admin', { roles: ['admin'] }])
+      expect(parseRoles(value)).toEqual([]);
+  });
+
+  it('nomme le compte par son rôle le plus élevé', () => {
+    expect(highestRole({ roles: ['standard'] })).toBe('standard');
+    expect(highestRole({ roles: ['standard', 'premium'] })).toBe('premium');
+    expect(highestRole({ roles: ['admin', 'standard'] })).toBe('admin');
+    expect(highestRole({ roles: [] })).toBeNull();
+    expect(highestRole(null)).toBeNull();
+  });
+
+  it('dit si la personne a un rôle, et si deux listes portent les mêmes', () => {
+    expect(hasRole({ roles: ['standard', 'premium'] }, 'premium')).toBe(true);
+    expect(hasRole({ roles: ['standard'] }, 'premium')).toBe(false);
+    expect(hasRole(null, 'standard')).toBe(false);
+    expect(sameRoles(['standard', 'premium'], ['premium', 'standard'])).toBe(true);
+    expect(sameRoles(['standard'], ['standard', 'premium'])).toBe(false);
+    expect(sameRoles([], [])).toBe(true);
   });
 
   it('sait quand renouveler le jeton', () => {

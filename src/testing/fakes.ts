@@ -10,7 +10,7 @@ import type { ObjectivesSnapshot } from '@/domain/objectives/objective';
 import { EMPTY_SNAPSHOT } from '@/domain/objectives/objective';
 import type { AkariQuotaWindow } from '@/domain/akari/quota';
 import { fail, ok, type Failure, type Result } from '@/domain/shared/result';
-import type { Session, User } from '@/domain/session/user';
+import type { Role, Session, User } from '@/domain/session/user';
 import type { ObjectivesCache } from '@/application/objectives/objectives-cache';
 import type { AssistantGateway, Conversation } from '@/application/ports/assistant-gateway';
 import type { AuthGateway, Credentials, Registered, SignedIn } from '@/application/ports/auth-gateway';
@@ -94,7 +94,12 @@ export function sessionFor(label: string, now: number, ttlMs = 60 * 60 * 1000): 
   };
 }
 
-export const ALICE: User = { id: 'u-alice', name: 'Alice Martin', email: 'alice@apex.test' };
+export const ALICE: User = {
+  id: 'u-alice',
+  name: 'Alice Martin',
+  email: 'alice@apex.test',
+  roles: ['standard'],
+};
 
 /** Le statut qu'Apex Brain rend avec chaque code d'erreur ; sans réponse (réseau, délai), aucun. */
 const STATUS_OF_CODE: Readonly<Record<string, number>> = {
@@ -135,8 +140,10 @@ export class InMemoryAuthGateway implements AuthGateway {
   /** Les jetons d'accès que le serveur accepte. */
   readonly validAccessTokens = new Set<string>();
   accounts = new Map<string, { password: string; user: User; confirmed: boolean }>();
-  /** La personne de chaque jeton émis (d'accès ou de renouvellement). */
+  /** La personne de chaque jeton émis (d'accès ou de renouvellement), telle qu'elle était à l'émission. */
   private readonly owners = new Map<string, User>();
+  /** Les rôles donnés depuis à une personne : ils entrent dans son prochain jeton. */
+  private readonly granted = new Map<string, readonly Role[]>();
   private sequence = 0;
   private refreshFailure: string | null = null;
 
@@ -151,11 +158,30 @@ export class InMemoryAuthGateway implements AuthGateway {
     this.refreshFailure = code;
   }
 
+  /**
+   * Change les rôles d'une personne, comme un admin dans Supabase. Apex Brain les lit dans le jeton : ils ne
+   * comptent qu'à la prochaine connexion ou au prochain renouvellement de session.
+   */
+  setRoles(userId: string, roles: readonly Role[]): void {
+    this.granted.set(userId, roles);
+  }
+
+  /** La personne telle que le serveur la décrit maintenant, avec ses rôles du moment. */
+  private current(user: User): User {
+    const roles = this.granted.get(user.id);
+    return roles ? { ...user, roles } : user;
+  }
+
   async register(credentials: Credentials): Promise<Result<Registered>> {
     this.calls.push('register');
     if (this.accounts.has(credentials.email))
       return fail({ code: 'USER_ALREADY_EXIST', message: 'exists', status: 409 });
-    const user: User = { id: `u-${credentials.email}`, name: credentials.email, email: credentials.email };
+    const user: User = {
+      id: `u-${credentials.email}`,
+      name: credentials.email,
+      email: credentials.email,
+      roles: ['standard'],
+    };
     this.addAccount(credentials.email, credentials.password, user, false);
     return ok({ user, session: null });
   }
@@ -166,7 +192,8 @@ export class InMemoryAuthGateway implements AuthGateway {
     if (!account || account.password !== credentials.password)
       return fail({ code: 'INVALID_CREDENTIALS', message: 'bad', status: 401 });
     if (!account.confirmed) return fail({ code: 'EMAIL_NOT_CONFIRMED', message: 'confirm', status: 403 });
-    return ok({ user: account.user, session: this.issue(undefined, account.user) });
+    const user = this.current(account.user);
+    return ok({ user, session: this.issue(undefined, user) });
   }
 
   async refresh(refreshToken: string): Promise<Result<SignedIn>> {
@@ -180,7 +207,7 @@ export class InMemoryAuthGateway implements AuthGateway {
     if (!this.validRefreshTokens.has(refreshToken))
       return fail({ code: 'INVALID_SESSION', message: 'gone', status: 401 });
     this.validRefreshTokens.delete(refreshToken);
-    const user = this.owners.get(refreshToken) ?? ALICE;
+    const user = this.current(this.owners.get(refreshToken) ?? ALICE);
     return ok({ user, session: this.issue(undefined, user) });
   }
 

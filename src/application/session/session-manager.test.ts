@@ -5,7 +5,7 @@ import { ALICE, FakeClock, InMemoryAuthGateway, InMemoryTokenStore, sessionFor }
 import { flush } from '@/testing/in-memory-objectives-gateway';
 import { SessionManager } from './session-manager';
 
-const BOB: User = { id: 'u-bob', name: 'Bob', email: 'bob@apex.test' };
+const BOB: User = { id: 'u-bob', name: 'Bob', email: 'bob@apex.test', roles: ['standard'] };
 
 function setup(options: { stored?: boolean; ttlMs?: number } = {}) {
   const clock = new FakeClock();
@@ -115,6 +115,90 @@ describe('SessionManager', () => {
     expect(result.success && result.data.awaitingConfirmation).toBe(true);
     expect(t.tokens.stored).toBeNull();
     expect(sessionFor('x', 0).accessToken).toBe('acces-x');
+  });
+});
+
+describe('SessionManager : les rôles', () => {
+  it('au lancement, prend les rôles que le serveur lit dans le jeton', async () => {
+    const t = setup();
+    // Une session retenue par une version d'avant les rôles : la personne y est sans rôle.
+    const session = t.auth.issue();
+    t.tokens.stored = { session, user: { ...ALICE, roles: [] } };
+
+    await t.session.restore();
+    expect(t.session.user?.roles).toEqual([]);
+    await flush();
+
+    expect(t.session.user?.roles).toEqual(['standard']);
+    expect(t.tokens.stored?.user.roles).toEqual(['standard']);
+    expect(t.auth.calls).toEqual(['me']);
+  });
+
+  it('renouvelle sur demande pour prendre un rôle donné depuis, et le garde dans le coffre', async () => {
+    const t = setup({ stored: true });
+    await t.session.restore();
+    await flush();
+    const before = t.tokens.stored?.session.accessToken;
+
+    // Le compte passe premium : le jeton en cours porte encore `standard`.
+    t.auth.setRoles(ALICE.id, ['standard', 'premium']);
+    expect(t.session.user?.roles).toEqual(['standard']);
+
+    const renewed = await t.session.renew();
+    expect(renewed?.roles).toEqual(['standard', 'premium']);
+    expect(t.session.state.get()).toEqual({
+      status: 'signed-in',
+      user: { ...ALICE, roles: ['standard', 'premium'] },
+    });
+    expect(t.tokens.stored?.user.roles).toEqual(['standard', 'premium']);
+    expect(t.tokens.stored?.session.accessToken).not.toBe(before);
+    expect(t.auth.calls.filter((call) => call === 'refresh')).toHaveLength(1);
+  });
+
+  it('ne renouvelle pas un jeton émis il y a moins d’une minute : ses rôles sont déjà ceux du moment', async () => {
+    const t = setup({ stored: true });
+    await t.session.restore();
+    await flush();
+    await t.session.renew();
+    expect(t.auth.calls.filter((call) => call === 'refresh')).toHaveLength(1);
+
+    // Des refus à la suite ne font pas une demande chacun.
+    expect((await t.session.renew())?.id).toBe(ALICE.id);
+    expect((await t.session.renew())?.id).toBe(ALICE.id);
+    expect(t.auth.calls.filter((call) => call === 'refresh')).toHaveLength(1);
+
+    t.clock.time += 60_000;
+    await t.session.renew();
+    expect(t.auth.calls.filter((call) => call === 'refresh')).toHaveLength(2);
+  });
+
+  it('juste après la connexion, les rôles sont déjà ceux du moment', async () => {
+    const t = setup();
+    await t.session.restore();
+    await t.session.signIn({ email: 'alice@apex.test', password: 'secret1' });
+    expect((await t.session.renew())?.roles).toEqual(['standard']);
+    expect(t.auth.calls).toEqual(['login']);
+  });
+
+  it('sans session, ou sans réseau : rien n’est renouvelé, et la session reste', async () => {
+    const t = setup();
+    await t.session.restore();
+    expect(await t.session.renew()).toBeNull();
+
+    await t.session.signIn({ email: 'alice@apex.test', password: 'secret1' });
+    t.clock.time += 60_000;
+    t.auth.failNextRefresh('NETWORK_UNREACHABLE');
+    expect(await t.session.renew()).toBeNull();
+    expect(t.session.state.get().status).toBe('signed-in');
+  });
+
+  it('un renouvellement refusé met fin à la session', async () => {
+    const t = setup({ stored: true });
+    await t.session.restore();
+    await flush();
+    t.auth.failNextRefresh('INVALID_SESSION');
+    expect(await t.session.renew()).toBeNull();
+    expect(t.session.state.get()).toEqual({ status: 'signed-out', ended: true });
   });
 });
 
