@@ -32,6 +32,16 @@ ici.
 marges, sa gouttière, la place de sa note et de son bandeau. Selon les consignes d'Empreinte, la mise en page
 d'une application n'y monte jamais.
 
+## Ce qui manque à un composant d'Empreinte
+
+- **`EComposeur` garde son brouillon pour lui.** Celui du web (`e-conversation`) l'offre en liaison double
+  (`[(brouillon)]`) : quand un message est refusé (le quota d'Akari, un tour déjà en cours), le client web le
+  remet dans la zone de réponse, devant ce que la personne a écrit depuis. Ici, `onEnvoyer` rend `false` et le
+  composeur reprend le message, sauf si la personne a écrit entre-temps : ce qu'elle vient d'écrire l'emporte, et
+  le message refusé est perdu. Et le message d'une invitation (« Propose-moi des étapes ») ne peut pas y être
+  posé : Apex fait revenir l'invitation à la place (ADR 0008). Une propriété `brouillon` et son `onBrouillon`,
+  facultatives, donneraient au téléphone ce que le web a.
+
 ## Ce qui peut encore monter, dans le noyau
 
 - **La typographie française** : `domain/shared/typography.ts` pose les espaces insécables avant « ? »,

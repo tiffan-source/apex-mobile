@@ -162,8 +162,8 @@ function AkariConversationScreen({
     setSpoke(true);
     const sent = await akari.send(message);
     // Refusé, un message écrit revient dans la zone de réponse (EComposeur le reprend). Celui d'une invitation
-    // n'y a pas sa place : c'est l'invitation qui revient, une fois qu'Akari peut de nouveau répondre, et rien
-    // n'est à réécrire.
+    // n'y a pas sa place : c'est l'invitation qui revient (quand ce qu'Akari dit du quota s'en va, si c'est le
+    // compte qui ne le permet pas), et rien n'est à réécrire.
     if (!sent && invited) setSpoke(false);
     return sent;
   };

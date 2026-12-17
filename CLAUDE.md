@@ -45,10 +45,12 @@ Layers in `src/`, enforced by `no-restricted-imports` in `eslint.config.js`:
   (`@empreinte-studio/noyau` only).
 - `application/` — services and ports: `SessionManager`, `ObjectiveCommands` (optimistic gestures),
   `Eraser` (erasing and the step trace), `WriteQueue`, `ObjectivesLoader`, `AkariWritesWatcher`,
-  `AnnouncementCenter`; ports in `ports/`.
+  `FreshRolesAssistant`, `AnnouncementCenter`; ports in `ports/`.
 - `infrastructure/` — adapters: `openapi-fetch` client with token refresh and one replay on `401`,
-  `http-*-gateway.ts`, `expo-secure-store` token store, AsyncStorage preferences, screen-reader announcer.
-- `state/` — TanStack Query (keys carry the user id), hooks over the services, theme, current day.
+  `http-*-gateway.ts`, the SSE reader (`http/event-stream.ts`, over `expo/fetch`), `expo-secure-store` token
+  store, AsyncStorage preferences, screen-reader announcer.
+- `state/` — TanStack Query (keys carry the user id), hooks over the services, theme, current day, app in
+  foreground.
 - `ui/` — Apex's own layout on Empreinte, with a French API (`Ecran`, `EnTete`, `Panneau`, `Trame`, `Bandeau`,
   `Signalement`). No `domain` import. Everything a sibling app could reuse belongs in Empreinte, not here
   (`EFeuille`, `EMenu`, `ESelection`, `EArete`, `EFil`…; `EProse` and `EChampDate` from their own entry points).
@@ -62,7 +64,20 @@ from the API (`done`): the client shows it and counts, it decides nothing — no
 Apex Brain v2 only (ADR 0007): one read, `GET /v2/bff/objective-tree`, flattened by the gateway; writes are named
 commands (`rename`, `clarify`, `set-deadline`, `reprioritize`, `move`, `complete`…), one per changed field, and
 the entity each returns becomes the server-accepted state. No re-read after an accepted gesture; the tree is read
-on first load, pull-to-refresh, return to foreground, after an Akari write and after a refused erase.
+on first load, pull-to-refresh, return to foreground, after an Akari write, at the end of an Akari turn played
+elsewhere and after a refused erase.
+
+Akari (ADR 0008). During a turn the workflow state is polled every second: only that gives the turn's steps, the
+permission request and failures. The assistant stream (SSE, `turn.succeeded`) only announces Akari's reply: it is
+followed while the Akari screen is shown and the app is in the foreground, makes the state re-read at once, and
+its troubles are never reported. `state/akari.ts` keeps what **this screen** has followed (not the cache): a turn
+played elsewhere — the web, another device — is caught up once at its end (conversation and tree re-read), as the
+web client's `ChatStore` does. The server counts Akari's replies per role and only tells the limit by refusing a
+send (`403 AKARI_QUOTA_EXCEEDED`, `403 FORBIDDEN`): Akari says it himself in the thread (`domain/akari/quota.ts`,
+the web client's sentences), the message goes back to the composer, and nothing is counted or closed client-side.
+Roles (`standard`, `premium`, `admin`) come with the user and are read from the access token by the server: after
+such a refusal `FreshRolesAssistant` renews the session once and resends if the roles changed. Today the roles
+only name the account in the settings sheet: nothing is opened or closed from them client-side, the server decides.
 
 Erasing has three weights (mockup « Effacer », Empreinte 0.6): a step is swiped away (`EGlissable`, or « Effacer ce
 pas » at the foot of its sheet) and its trace (`ETrace`, « Remettre ») takes its place — the waiting step, one at a
