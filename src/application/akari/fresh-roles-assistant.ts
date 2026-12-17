@@ -33,9 +33,10 @@ export class FreshRolesAssistant implements AssistantGateway {
   }
 
   async sendMessage(objectiveId: string, message: string): Promise<Result<WorkflowState>> {
+    // Les rôles avec lesquels le message part : ceux du jeton en cours.
+    const before = this.session.user;
     const refused = await this.assistant.sendMessage(objectiveId, message);
     if (refused.success || !isAkariRefusal(refused.error)) return refused;
-    const before = this.session.user;
     const after = await this.session.renew();
     // Rien de neuf, ou plus la même personne : le refus tient.
     if (!before || !after || after.id !== before.id || sameRoles(before.roles, after.roles)) return refused;

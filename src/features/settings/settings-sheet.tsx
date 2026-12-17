@@ -87,7 +87,7 @@ export function SettingsSheet() {
                 {identity}
               </ETexte>
               {role ? (
-                <ETexte variante="detail" couleur="encre-douce" testID="type-de-compte">
+                <ETexte variante="repere" couleur="encre-douce" testID="type-de-compte">
                   {T.accountKinds[role]}
                 </ETexte>
               ) : null}

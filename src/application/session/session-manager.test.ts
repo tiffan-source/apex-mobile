@@ -155,29 +155,44 @@ describe('SessionManager : les rôles', () => {
     expect(t.auth.calls.filter((call) => call === 'refresh')).toHaveLength(1);
   });
 
-  it('ne renouvelle pas un jeton émis il y a moins d’une minute : ses rôles sont déjà ceux du moment', async () => {
+  it('sépare d’une minute deux renouvellements demandés pour les rôles', async () => {
     const t = setup({ stored: true });
     await t.session.restore();
     await flush();
     await t.session.renew();
     expect(t.auth.calls.filter((call) => call === 'refresh')).toHaveLength(1);
 
-    // Des refus à la suite ne font pas une demande chacun.
-    expect((await t.session.renew())?.id).toBe(ALICE.id);
-    expect((await t.session.renew())?.id).toBe(ALICE.id);
+    // Des refus à la suite ne font pas une demande chacun : la personne est rendue telle qu'elle est connue.
+    expect(await t.session.renew()).toEqual(ALICE);
+    t.clock.time += 59_999;
+    expect(await t.session.renew()).toEqual(ALICE);
     expect(t.auth.calls.filter((call) => call === 'refresh')).toHaveLength(1);
 
-    t.clock.time += 60_000;
+    t.clock.time += 1;
     await t.session.renew();
     expect(t.auth.calls.filter((call) => call === 'refresh')).toHaveLength(2);
   });
 
-  it('juste après la connexion, les rôles sont déjà ceux du moment', async () => {
+  it('juste après la connexion, prend quand même un rôle donné entre-temps', async () => {
     const t = setup();
     await t.session.restore();
     await t.session.signIn({ email: 'alice@apex.test', password: 'secret1' });
-    expect((await t.session.renew())?.roles).toEqual(['standard']);
-    expect(t.auth.calls).toEqual(['login']);
+    t.auth.setRoles(ALICE.id, ['standard', 'premium']);
+
+    expect((await t.session.renew())?.roles).toEqual(['standard', 'premium']);
+    expect(t.auth.calls).toEqual(['login', 'refresh']);
+  });
+
+  it('un renouvellement de routine ne retarde pas celui que demandent les rôles', async () => {
+    const t = setup({ stored: true, ttlMs: 30_000 });
+    await t.session.restore();
+    await flush();
+    // Le jeton arrivait à échéance : il vient d'être renouvelé, sans que les rôles l'aient demandé.
+    expect(t.auth.calls.filter((call) => call === 'refresh')).toHaveLength(1);
+    t.auth.setRoles(ALICE.id, ['standard', 'premium']);
+
+    expect((await t.session.renew())?.roles).toEqual(['standard', 'premium']);
+    expect(t.auth.calls.filter((call) => call === 'refresh')).toHaveLength(2);
   });
 
   it('sans session, ou sans réseau : rien n’est renouvelé, et la session reste', async () => {
@@ -186,10 +201,30 @@ describe('SessionManager : les rôles', () => {
     expect(await t.session.renew()).toBeNull();
 
     await t.session.signIn({ email: 'alice@apex.test', password: 'secret1' });
-    t.clock.time += 60_000;
     t.auth.failNextRefresh('NETWORK_UNREACHABLE');
     expect(await t.session.renew()).toBeNull();
     expect(t.session.state.get().status).toBe('signed-in');
+
+    // Une demande qui n'a pas abouti compte aussi : la suivante attend sa minute.
+    t.clock.time += 30_000;
+    expect(await t.session.renew()).toEqual(ALICE);
+    expect(t.auth.calls.filter((call) => call === 'refresh')).toHaveLength(1);
+    t.clock.time += 30_000;
+    expect(await t.session.renew()).toEqual(ALICE);
+    expect(t.auth.calls.filter((call) => call === 'refresh')).toHaveLength(2);
+  });
+
+  it('une nouvelle session ne garde pas la minute de la précédente', async () => {
+    const t = setup();
+    await t.session.restore();
+    await t.session.signIn({ email: 'alice@apex.test', password: 'secret1' });
+    await t.session.renew();
+    await t.session.signOut();
+    await t.session.signIn({ email: 'alice@apex.test', password: 'secret1' });
+    t.auth.setRoles(ALICE.id, ['standard', 'premium']);
+
+    expect((await t.session.renew())?.roles).toEqual(['standard', 'premium']);
+    expect(t.auth.calls.filter((call) => call === 'refresh')).toHaveLength(2);
   });
 
   it('un renouvellement refusé met fin à la session', async () => {

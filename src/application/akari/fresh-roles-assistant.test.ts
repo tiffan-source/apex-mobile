@@ -108,6 +108,30 @@ describe('Akari avec des rôles à jour', () => {
     expect(t.refreshes()).toBe(2);
   });
 
+  it('les rôles ont changé pendant que le message partait : il repart aussi', async () => {
+    const t = await setup();
+    const send = t.inner.sendMessage.bind(t.inner);
+    let first = true;
+    t.inner.sendMessage = async (objectiveId, message) => {
+      if (first) {
+        first = false;
+        // Pendant l'envoi, parti avec le jeton du compte standard, la session se renouvelle pour une autre raison
+        // et prend le rôle donné entre-temps.
+        t.auth.setRoles(ALICE.id, ['standard', 'premium']);
+        await t.session.renew();
+        t.inner.nextSendFailure = quotaExceeded({ limit: 3, window: 'total' });
+      }
+      return send(objectiveId, message);
+    };
+
+    const result = await t.assistant.sendMessage('o1', 'Encore');
+
+    // La minute entre deux renouvellements court : rien n'est redemandé, les rôles connus suffisent.
+    expect(result.success).toBe(true);
+    expect(t.sends()).toBe(2);
+    expect(t.refreshes()).toBe(1);
+  });
+
   it.each(['WORKFLOW_BUSY', 'TOO_MANY_REQUESTS', 'NETWORK_UNREACHABLE'])(
     'un autre refus (%s) ne renouvelle rien',
     async (code) => {
