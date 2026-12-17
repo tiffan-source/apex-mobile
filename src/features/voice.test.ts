@@ -5,6 +5,8 @@ import {
   AKARI_TAKING_LONGER,
   processingPhrase,
 } from '@/domain/akari/assistant';
+import { AKARI_TEXTS } from '@/domain/akari/conversation';
+import { AKARI_NOT_ALLOWED, quotaReply } from '@/domain/akari/quota';
 import { collectTexts, voiceIssues } from '@/domain/shared/voice';
 import { AKARI_SCREEN_TEXTS } from './akari/akari.texts';
 import { AUTH_TEXTS } from './auth/auth.texts';
@@ -45,6 +47,22 @@ const samples = [
   processingPhrase({ step: 'reviewing', elapsedMs: 0, round: 3, done: [] }),
   AKARI_STILL_THINKING,
   AKARI_TAKING_LONGER,
+  AKARI_NOT_ALLOWED,
+  ...(['total', 'day', 'month'] as const).map((window) =>
+    quotaReply(
+      {
+        code: 'AKARI_QUOTA_EXCEEDED',
+        message: '',
+        details: {
+          limit: 10,
+          used: 10,
+          window,
+          resetsAt: window === 'total' ? null : '2099-01-01T00:00:00.000Z',
+        },
+      },
+      new Date('2098-12-17T09:19:00.000Z'),
+    ),
+  ),
 ];
 
 const texts = [
@@ -52,6 +70,7 @@ const texts = [
     AKARI_JOURNAL,
     AKARI_SCREEN_TEXTS,
     AKARI_STATUS,
+    AKARI_TEXTS,
     AUTH_TEXTS,
     MATRIX_TEXTS,
     NEW_OBJECTIVE_TEXTS,

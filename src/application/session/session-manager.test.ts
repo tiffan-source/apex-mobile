@@ -5,7 +5,7 @@ import { ALICE, FakeClock, InMemoryAuthGateway, InMemoryTokenStore, sessionFor }
 import { flush } from '@/testing/in-memory-objectives-gateway';
 import { SessionManager } from './session-manager';
 
-const BOB: User = { id: 'u-bob', name: 'Bob', email: 'bob@apex.test' };
+const BOB: User = { id: 'u-bob', name: 'Bob', email: 'bob@apex.test', roles: ['standard'] };
 
 function setup(options: { stored?: boolean; ttlMs?: number } = {}) {
   const clock = new FakeClock();
@@ -115,6 +115,125 @@ describe('SessionManager', () => {
     expect(result.success && result.data.awaitingConfirmation).toBe(true);
     expect(t.tokens.stored).toBeNull();
     expect(sessionFor('x', 0).accessToken).toBe('acces-x');
+  });
+});
+
+describe('SessionManager : les rôles', () => {
+  it('au lancement, prend les rôles que le serveur lit dans le jeton', async () => {
+    const t = setup();
+    // Une session retenue par une version d'avant les rôles : la personne y est sans rôle.
+    const session = t.auth.issue();
+    t.tokens.stored = { session, user: { ...ALICE, roles: [] } };
+
+    await t.session.restore();
+    expect(t.session.user?.roles).toEqual([]);
+    await flush();
+
+    expect(t.session.user?.roles).toEqual(['standard']);
+    expect(t.tokens.stored?.user.roles).toEqual(['standard']);
+    expect(t.auth.calls).toEqual(['me']);
+  });
+
+  it('renouvelle sur demande pour prendre un rôle donné depuis, et le garde dans le coffre', async () => {
+    const t = setup({ stored: true });
+    await t.session.restore();
+    await flush();
+    const before = t.tokens.stored?.session.accessToken;
+
+    // Le compte passe premium : le jeton en cours porte encore `standard`.
+    t.auth.setRoles(ALICE.id, ['standard', 'premium']);
+    expect(t.session.user?.roles).toEqual(['standard']);
+
+    const renewed = await t.session.renew();
+    expect(renewed?.roles).toEqual(['standard', 'premium']);
+    expect(t.session.state.get()).toEqual({
+      status: 'signed-in',
+      user: { ...ALICE, roles: ['standard', 'premium'] },
+    });
+    expect(t.tokens.stored?.user.roles).toEqual(['standard', 'premium']);
+    expect(t.tokens.stored?.session.accessToken).not.toBe(before);
+    expect(t.auth.calls.filter((call) => call === 'refresh')).toHaveLength(1);
+  });
+
+  it('sépare d’une minute deux renouvellements demandés pour les rôles', async () => {
+    const t = setup({ stored: true });
+    await t.session.restore();
+    await flush();
+    await t.session.renew();
+    expect(t.auth.calls.filter((call) => call === 'refresh')).toHaveLength(1);
+
+    // Des refus à la suite ne font pas une demande chacun : la personne est rendue telle qu'elle est connue.
+    expect(await t.session.renew()).toEqual(ALICE);
+    t.clock.time += 59_999;
+    expect(await t.session.renew()).toEqual(ALICE);
+    expect(t.auth.calls.filter((call) => call === 'refresh')).toHaveLength(1);
+
+    t.clock.time += 1;
+    await t.session.renew();
+    expect(t.auth.calls.filter((call) => call === 'refresh')).toHaveLength(2);
+  });
+
+  it('juste après la connexion, prend quand même un rôle donné entre-temps', async () => {
+    const t = setup();
+    await t.session.restore();
+    await t.session.signIn({ email: 'alice@apex.test', password: 'secret1' });
+    t.auth.setRoles(ALICE.id, ['standard', 'premium']);
+
+    expect((await t.session.renew())?.roles).toEqual(['standard', 'premium']);
+    expect(t.auth.calls).toEqual(['login', 'refresh']);
+  });
+
+  it('un renouvellement de routine ne retarde pas celui que demandent les rôles', async () => {
+    const t = setup({ stored: true, ttlMs: 30_000 });
+    await t.session.restore();
+    await flush();
+    // Le jeton arrivait à échéance : il vient d'être renouvelé, sans que les rôles l'aient demandé.
+    expect(t.auth.calls.filter((call) => call === 'refresh')).toHaveLength(1);
+    t.auth.setRoles(ALICE.id, ['standard', 'premium']);
+
+    expect((await t.session.renew())?.roles).toEqual(['standard', 'premium']);
+    expect(t.auth.calls.filter((call) => call === 'refresh')).toHaveLength(2);
+  });
+
+  it('sans session, ou sans réseau : rien n’est renouvelé, et la session reste', async () => {
+    const t = setup();
+    await t.session.restore();
+    expect(await t.session.renew()).toBeNull();
+
+    await t.session.signIn({ email: 'alice@apex.test', password: 'secret1' });
+    t.auth.failNextRefresh('NETWORK_UNREACHABLE');
+    expect(await t.session.renew()).toBeNull();
+    expect(t.session.state.get().status).toBe('signed-in');
+
+    // Une demande qui n'a pas abouti compte aussi : la suivante attend sa minute.
+    t.clock.time += 30_000;
+    expect(await t.session.renew()).toEqual(ALICE);
+    expect(t.auth.calls.filter((call) => call === 'refresh')).toHaveLength(1);
+    t.clock.time += 30_000;
+    expect(await t.session.renew()).toEqual(ALICE);
+    expect(t.auth.calls.filter((call) => call === 'refresh')).toHaveLength(2);
+  });
+
+  it('une nouvelle session ne garde pas la minute de la précédente', async () => {
+    const t = setup();
+    await t.session.restore();
+    await t.session.signIn({ email: 'alice@apex.test', password: 'secret1' });
+    await t.session.renew();
+    await t.session.signOut();
+    await t.session.signIn({ email: 'alice@apex.test', password: 'secret1' });
+    t.auth.setRoles(ALICE.id, ['standard', 'premium']);
+
+    expect((await t.session.renew())?.roles).toEqual(['standard', 'premium']);
+    expect(t.auth.calls.filter((call) => call === 'refresh')).toHaveLength(2);
+  });
+
+  it('un renouvellement refusé met fin à la session', async () => {
+    const t = setup({ stored: true });
+    await t.session.restore();
+    await flush();
+    t.auth.failNextRefresh('INVALID_SESSION');
+    expect(await t.session.renew()).toBeNull();
+    expect(t.session.state.get()).toEqual({ status: 'signed-out', ended: true });
   });
 });
 

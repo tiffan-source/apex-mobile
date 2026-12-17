@@ -1,5 +1,5 @@
 import type { Failure } from '../shared/result';
-import { CLIENT_ERRORS } from '../shared/result';
+import { CLIENT_ERRORS, fieldIssuesOf } from '../shared/result';
 import { typesetTexts } from '../shared/typography';
 
 /*
@@ -99,7 +99,7 @@ export function authReport(failure: Failure, mode: AuthMode): AuthReport {
     case 'TOO_MANY_REQUESTS':
       return { field: null, text: AUTH_SERVER_MESSAGES.tooManyAttempts };
     case 'VALIDATION_ERROR': {
-      const fields = new Set((failure.details ?? []).map((detail) => detail.path.split('.')[0]));
+      const fields = new Set(fieldIssuesOf(failure).map((detail) => detail.path.split('.')[0]));
       if (fields.has('email')) return { field: 'email', text: AUTH_FORM_MESSAGES.emailIncomplete };
       if (fields.has('password')) return { field: 'password', text: AUTH_FORM_MESSAGES.passwordRequired };
       break;
