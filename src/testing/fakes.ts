@@ -12,7 +12,12 @@ import type { AkariQuotaWindow } from '@/domain/akari/quota';
 import { fail, ok, type Failure, type Result } from '@/domain/shared/result';
 import type { Role, Session, User } from '@/domain/session/user';
 import type { ObjectivesCache } from '@/application/objectives/objectives-cache';
-import type { AssistantGateway, Conversation } from '@/application/ports/assistant-gateway';
+import type {
+  AssistantEvent,
+  AssistantEventsListener,
+  AssistantGateway,
+  Conversation,
+} from '@/application/ports/assistant-gateway';
 import type { AuthGateway, Credentials, Registered, SignedIn } from '@/application/ports/auth-gateway';
 import type {
   Announcer,
@@ -108,6 +113,7 @@ const STATUS_OF_CODE: Readonly<Record<string, number>> = {
   FORBIDDEN: 403,
   AKARI_QUOTA_EXCEEDED: 403,
   WORKFLOW_BUSY: 409,
+  NO_PENDING_PERMISSION: 409,
   TOO_MANY_REQUESTS: 429,
   UNKNOWN_ERROR: 500,
 };
@@ -247,10 +253,16 @@ export class ScriptedAssistantGateway implements AssistantGateway {
   readonly stateFailures: string[] = [];
   /** Le prochain envoi est refusé : par ce code, ou par ce refus entier (son statut, son détail). */
   nextSendFailure: string | Failure | null = null;
+  /** La prochaine réponse à une demande d'accord est refusée par ce code. */
+  nextPermissionFailure: string | null = null;
   /** Les lectures de l'état retenues : chacune rend l'état du moment où le serveur l'a traitée. */
   private heldStates: (() => void)[] | null = null;
   /** Les envois retenus (un message, une réponse à une demande d'accord), comme un serveur qui tarde à répondre. */
   private heldPosts: { promise: Promise<void>; release: () => void } | null = null;
+  /** Les flux d'événements ouverts, par objectif. */
+  private readonly streams = new Map<string, Set<AssistantEventsListener>>();
+  /** Le nombre de flux ouverts depuis le début, par objectif. */
+  readonly streamsOpened = new Map<string, number>();
 
   constructor(objectiveId = 'o1') {
     this.state = readyState(objectiveId);
@@ -323,8 +335,37 @@ export class ScriptedAssistantGateway implements AssistantGateway {
   ): Promise<Result<WorkflowState>> {
     this.calls.push(`permission:${granted}:${toolCallId ?? ''}`);
     await this.heldPosts?.promise;
+    if (this.nextPermissionFailure) {
+      const code = this.nextPermissionFailure;
+      this.nextPermissionFailure = null;
+      return fail({ code, message: 'refusé', status: STATUS_OF_CODE[code] ?? 409 });
+    }
     this.state = processingState(objectiveId, granted ? 'writing' : 'reviewing');
     return ok(this.state);
+  }
+
+  followEvents(objectiveId: string, listener: AssistantEventsListener): () => void {
+    const listeners = this.streams.get(objectiveId) ?? new Set();
+    this.streams.set(objectiveId, listeners.add(listener));
+    this.streamsOpened.set(objectiveId, (this.streamsOpened.get(objectiveId) ?? 0) + 1);
+    return () => {
+      listeners.delete(listener);
+    };
+  }
+
+  /** Les flux ouverts sur cet objectif, à cet instant. */
+  openStreams(objectiveId: string): number {
+    return this.streams.get(objectiveId)?.size ?? 0;
+  }
+
+  /** Le serveur annonce un événement à ceux qui suivent cet objectif. */
+  announce(objectiveId: string, event: AssistantEvent): void {
+    for (const listener of [...(this.streams.get(objectiveId) ?? [])]) listener.onEvent(event);
+  }
+
+  /** Le flux de cet objectif s'est coupé, puis rouvert : rien de ce qui a été annoncé entre-temps n'est rejoué. */
+  reopenStreams(objectiveId: string): void {
+    for (const listener of [...(this.streams.get(objectiveId) ?? [])]) listener.onReopen?.();
   }
 }
 

@@ -1,6 +1,15 @@
+import type { AssistantEvent } from '@/application/ports/assistant-gateway';
 import type { AccessTokenProvider } from '@/application/ports/auth-gateway';
 import { akariQuotaOf } from '@/domain/akari/quota';
-import { HttpAssistantGateway } from '../apex-brain/http-assistant-gateway';
+import {
+  ManualTimers,
+  SSE_OPENING,
+  SSE_PING,
+  settle,
+  sseTurnSucceeded,
+  writableStream,
+} from '@/testing/event-streams';
+import { HttpAssistantGateway, toAssistantEvent } from '../apex-brain/http-assistant-gateway';
 import { HttpAuthGateway } from '../apex-brain/http-auth-gateway';
 import { HttpObjectivesGateway } from '../apex-brain/http-objectives-gateway';
 import { resolveApiUrl } from '../config/api-url';
@@ -125,6 +134,43 @@ describe('le client d’Apex Brain', () => {
     });
     const timedOut = await new HttpObjectivesGateway(slow).getObjectiveTree();
     expect(timedOut.success === false && timedOut.error.code).toBe('TIMEOUT');
+  });
+
+  it('une requête que son appelant abandonne s’arrête avec lui, avant comme après la réponse', async () => {
+    const signals: AbortSignal[] = [];
+    const answers: ((response: Response) => void)[] = [];
+    const client = createApexClient({
+      baseUrl: BASE,
+      tokens: new FakeTokens(),
+      fetch: (request) => {
+        signals.push(request.signal);
+        return new Promise<Response>((resolve, reject) => {
+          answers.push(resolve);
+          request.signal.addEventListener('abort', () => reject(new Error('aborted')));
+        });
+      },
+    });
+
+    // Abandonnée pendant qu'elle part.
+    const early = new AbortController();
+    const abandoned = client
+      .GET('/v2/bff/objective-tree', { signal: early.signal })
+      .catch(() => 'abandonnée');
+    await settle();
+    expect(signals[0]?.aborted).toBe(false);
+    early.abort();
+    expect(signals[0]?.aborted).toBe(true);
+    expect(await abandoned).toBe('abandonnée');
+
+    // Abandonnée une fois la réponse arrivée : le corps d'un flux, encore en lecture, s'arrête aussi.
+    const late = new AbortController();
+    const call = client.GET('/v2/bff/objective-tree', { signal: late.signal });
+    await settle();
+    answers[1]?.(json(200, { objectives: [] }));
+    await call;
+    expect(signals[1]?.aborted).toBe(false);
+    late.abort();
+    expect(signals[1]?.aborted).toBe(true);
   });
 
   it('lit le détail des champs refusés, et se rabat sur un code sûr', () => {
@@ -382,6 +428,227 @@ describe('les passerelles', () => {
       'POST /v2/auth/register',
       'POST /v2/auth/refresh',
     ]);
+  });
+});
+
+describe('le flux d’Akari', () => {
+  const eventStream = (body: ReadableStream<Uint8Array> | null) =>
+    new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+
+  /** Une passerelle sur un serveur joué à la main, avec des minuteries que le test avance. */
+  function gateway(handler: Handler, tokens = new FakeTokens()) {
+    const requests: Request[] = [];
+    const timers = new ManualTimers();
+    const client = createApexClient({
+      baseUrl: BASE,
+      tokens,
+      fetch: async (request) => {
+        requests.push(request);
+        return handler(request);
+      },
+    });
+    const events: AssistantEvent[] = [];
+    let reopened = 0;
+    const assistant = new HttpAssistantGateway(client, { timers });
+    const follow = (objectiveId = 'o') =>
+      assistant.followEvents(objectiveId, {
+        onEvent: (event) => events.push(event),
+        onReopen: () => {
+          reopened += 1;
+        },
+      });
+    return { requests, timers, tokens, events, follow, reopenings: () => reopened };
+  }
+
+  it('s’ouvre avec le jeton de la personne, et rend la réponse d’Akari que le serveur annonce', async () => {
+    const stream = writableStream();
+    const t = gateway(() => eventStream(stream.body));
+    const close = t.follow();
+    await settle();
+
+    expect(t.requests).toHaveLength(1);
+    expect(t.requests[0]?.method).toBe('GET');
+    expect(t.requests[0]?.url).toBe(`${BASE}/v2/objectives/o/assistant/events`);
+    expect(t.requests[0]?.headers.get('Authorization')).toBe('Bearer jeton-1');
+    expect(t.requests[0]?.headers.get('Accept')).toBe('text/event-stream');
+
+    await stream.send(SSE_OPENING);
+    await stream.send(SSE_PING);
+    expect(t.events).toEqual([]);
+    await stream.send(sseTurnSucceeded('m-akari'));
+    expect(t.events).toEqual([{ type: 'turn.succeeded', replyMessageId: 'm-akari' }]);
+
+    // Fermé, le flux abandonne sa requête : la connexion ne reste pas ouverte derrière l'écran.
+    close();
+    await settle();
+    expect(t.requests[0]?.signal.aborted).toBe(true);
+  });
+
+  it('ne rend que les événements que ce client connaît', async () => {
+    const stream = writableStream();
+    const t = gateway(() => eventStream(stream.body));
+    const close = t.follow();
+    await settle();
+
+    await stream.send('event: tree.changed\ndata: {"objectiveId":"o"}\n\n');
+    await stream.send('event: turn.succeeded\ndata: pas du json\n\n');
+    await stream.send('event: turn.succeeded\ndata: {"replyMessageId":42}\n\n');
+    await stream.send('data: {"replyMessageId":"sans-type"}\n\n');
+    expect(t.events).toEqual([]);
+
+    expect(toAssistantEvent({ event: 'turn.succeeded', data: '{"replyMessageId":"m1"}', id: null })).toEqual({
+      type: 'turn.succeeded',
+      replyMessageId: 'm1',
+    });
+    expect(toAssistantEvent({ event: 'turn.succeeded', data: 'null', id: null })).toBeNull();
+    close();
+  });
+
+  it('après un 401, renouvelle la session puis rouvre le flux', async () => {
+    const stream = writableStream();
+    const t = gateway((request) =>
+      request.headers.get('Authorization') === 'Bearer jeton-1'
+        ? json(401, { error: { code: 'UNAUTHENTICATED', message: 'expired' } })
+        : eventStream(stream.body),
+    );
+    const close = t.follow();
+    await settle();
+
+    expect(t.tokens.renewals).toBe(1);
+    expect(t.requests.map((request) => request.headers.get('Authorization'))).toEqual([
+      'Bearer jeton-1',
+      'Bearer jeton-2',
+    ]);
+    await stream.send(sseTurnSucceeded('m1'));
+    expect(t.events).toHaveLength(1);
+    close();
+  });
+
+  it('se rouvre après une coupure, avec le jeton du moment, et le dit', async () => {
+    const first = writableStream();
+    const second = writableStream();
+    const bodies = [first.body, second.body];
+    const t = gateway(() => eventStream(bodies.shift() ?? null));
+    const close = t.follow();
+    await settle();
+    await first.send(SSE_OPENING);
+    await first.end();
+
+    // Le jeton a été renouvelé entre-temps par une autre requête.
+    t.tokens.current = 'jeton-9';
+    await t.timers.advance(3000);
+
+    expect(t.requests.map((request) => request.headers.get('Authorization'))).toEqual([
+      'Bearer jeton-1',
+      'Bearer jeton-9',
+    ]);
+    expect(t.reopenings()).toBe(1);
+    await second.send(sseTurnSucceeded('m2'));
+    expect(t.events).toEqual([{ type: 'turn.succeeded', replyMessageId: 'm2' }]);
+    close();
+  });
+
+  it.each([
+    [
+      'un objectif introuvable (404)',
+      () => json(404, { error: { code: 'CONVERSATION_NOT_FOUND', message: 'no' } }),
+    ],
+    ['un refus de la demande (403)', () => json(403, { error: { code: 'FORBIDDEN', message: 'no' } })],
+    ['un fetch qui ne lit pas au fil de l’eau', () => eventStream(null)],
+  ])('s’arrête pour de bon devant %s', async (_cas, respond) => {
+    const t = gateway(respond);
+    t.follow();
+    await settle();
+    expect(t.requests).toHaveLength(1);
+    expect(t.timers.delays).toEqual([]);
+  });
+
+  it('ne part pas sans session, et n’y revient pas', async () => {
+    const tokens = new FakeTokens();
+    tokens.current = null;
+    const t = gateway(() => eventStream(null), tokens);
+    t.follow();
+    await settle();
+    expect(t.requests).toEqual([]);
+    expect(t.timers.delays).toEqual([]);
+  });
+
+  it.each([
+    [
+      'le serveur indisponible (503)',
+      async () => json(503, { error: { code: 'UNKNOWN_ERROR', message: 'down' } }),
+    ],
+    [
+      'trop de demandes (429)',
+      async () => json(429, { error: { code: 'TOO_MANY_REQUESTS', message: 'slow' } }),
+    ],
+    ['un serveur qui demande d’attendre (425)', async () => json(425, {})],
+    [
+      'une réponse qui n’est pas un flux',
+      async () => new Response('<html></html>', { status: 200, headers: { 'Content-Type': 'text/html' } }),
+    ],
+    [
+      'pas de réseau',
+      async (): Promise<Response> => {
+        throw new TypeError('Network request failed');
+      },
+    ],
+  ])('réessaie plus tard devant %s', async (_cas, respond) => {
+    const t = gateway(respond);
+    const close = t.follow();
+    await settle();
+    expect(t.requests).toHaveLength(1);
+    expect(t.timers.delays).toEqual([3000]);
+    await t.timers.advance(3000);
+    expect(t.requests).toHaveLength(2);
+    expect(t.timers.delays).toEqual([6000]);
+    close();
+  });
+
+  it('un 401 sans renouvellement possible (pas de réseau) : un nouvel essai, qui renouvelle et ouvre le flux', async () => {
+    const tokens = new FakeTokens();
+    const renew = tokens.renewAfterRejection.bind(tokens);
+    // Le renouvellement n'aboutit pas d'abord : la session reste, le jeton refusé aussi.
+    tokens.renewAfterRejection = async () => null;
+    const stream = writableStream();
+    const t = gateway(
+      (request) =>
+        request.headers.get('Authorization') === 'Bearer jeton-1'
+          ? json(401, { error: { code: 'UNAUTHENTICATED', message: 'expired' } })
+          : eventStream(stream.body),
+      tokens,
+    );
+    const close = t.follow();
+    await settle();
+    expect(t.requests).toHaveLength(1);
+    expect(t.timers.delays).toEqual([3000]);
+
+    tokens.renewAfterRejection = renew;
+    await t.timers.advance(3000);
+    expect(t.requests.map((request) => request.headers.get('Authorization'))).toEqual([
+      'Bearer jeton-1',
+      'Bearer jeton-1',
+      'Bearer jeton-2',
+    ]);
+    await stream.send(sseTurnSucceeded('m1'));
+    expect(t.events).toHaveLength(1);
+    close();
+  });
+
+  it('un jeton neuf que le serveur refuse encore : un nouvel essai, puis le flux s’arrête', async () => {
+    const t = gateway(() => json(401, { error: { code: 'UNAUTHENTICATED', message: 'expired' } }));
+    t.follow();
+    await settle();
+    // Le client a renouvelé la session et rejoué la requête : refusée encore.
+    expect(t.requests).toHaveLength(2);
+    expect(t.tokens.renewals).toBe(1);
+    expect(t.timers.delays).toEqual([3000]);
+
+    await t.timers.advance(3000);
+    expect(t.requests).toHaveLength(4);
+    expect(t.tokens.renewals).toBe(2);
+    // Inutile d'insister : la session ne se renouvelle pas toutes les trente secondes pour un flux.
+    expect(t.timers.delays).toEqual([]);
   });
 });
 

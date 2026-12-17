@@ -2,7 +2,7 @@ import type { WorkflowState } from '@/domain/akari/assistant';
 import { isAkariRefusal } from '@/domain/akari/quota';
 import { sameRoles, type User } from '@/domain/session/user';
 import type { Result } from '@/domain/shared/result';
-import type { AssistantGateway, Conversation } from '../ports/assistant-gateway';
+import type { AssistantEventsListener, AssistantGateway, Conversation } from '../ports/assistant-gateway';
 
 /** Ce que la passerelle demande à la session : la personne, et un renouvellement pour lire ses rôles du moment. */
 export type RolesSource = {
@@ -49,5 +49,9 @@ export class FreshRolesAssistant implements AssistantGateway {
     toolCallId?: string,
   ): Promise<Result<WorkflowState>> {
     return this.assistant.respondToPermission(objectiveId, granted, toolCallId);
+  }
+
+  followEvents(objectiveId: string, listener: AssistantEventsListener): () => void {
+    return this.assistant.followEvents(objectiveId, listener);
   }
 }

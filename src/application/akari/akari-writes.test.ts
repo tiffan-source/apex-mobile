@@ -30,6 +30,19 @@ class ManualTimers implements Timers {
 const executing = (objectiveId: string) => processingState(objectiveId, 'writing');
 
 describe('AkariWritesWatcher', () => {
+  it('recharge les objectifs après un tour joué ailleurs, sans interroger le workflow', async () => {
+    const assistant = new ScriptedAssistantGateway('o1');
+    const timers = new ManualTimers();
+    const reload = jest.fn();
+    const watcher = new AkariWritesWatcher({ assistant, onObjectivesChanged: reload, timers });
+
+    watcher.reloadAfterTurnElsewhere();
+    await timers.tick();
+
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(assistant.calls).toEqual([]);
+  });
+
   it('attend aussi un tour qui ne dit pas ce qu’il fait', async () => {
     const assistant = new ScriptedAssistantGateway('o1');
     assistant.upcoming.push(readyState('o1', { status: 'processing' }), readyState('o1'));

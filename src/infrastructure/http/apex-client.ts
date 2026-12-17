@@ -10,12 +10,16 @@ import {
 } from '@/domain/shared/result';
 import type { AccessTokenProvider } from '@/application/ports/auth-gateway';
 import type { paths } from '../apex-brain/schema';
+import type { OpenedStream } from './event-stream';
 
 /*
  * Le client HTTP d'Apex Brain : typé par le contrat OpenAPI (`openapi/apex-brain.openapi.json`, types générés
  * dans `apex-brain/schema.d.ts`), avec la session. Chaque requête porte un jeton valide ; un `401` renouvelle la
  * session une fois et rejoue la requête. Une réponse en erreur devient un `Failure` dont le code est celui
  * d'Apex Brain (`{ error: { code, message, details } }`) ; sans réponse, `NETWORK_UNREACHABLE` ou `TIMEOUT`.
+ *
+ * Le délai ne court que jusqu'à la réponse : le corps d'un flux (`openStream`) se lit ensuite aussi longtemps
+ * qu'il dure. Une requête que son appelant abandonne (`signal`) s'arrête avec lui.
  */
 
 export type ApexClient = Client<paths>;
@@ -59,6 +63,10 @@ export function createApexClient(options: ApexClientOptions): ApexClient {
       timedOut = true;
       controller.abort();
     }, timeoutMs);
+    // L'appelant abandonne (un flux qu'on ferme) : la requête, puis le corps de sa réponse, s'arrêtent avec lui.
+    const { signal } = request;
+    if (signal?.aborted) controller.abort();
+    else signal?.addEventListener('abort', () => controller.abort(), { once: true });
     try {
       return await transport(new Request(request, { signal: controller.signal }));
     } catch (error) {
@@ -111,6 +119,40 @@ export async function toResult<T>(call: Call<T>): Promise<Result<T>> {
 export async function mapResult<T, U>(call: Call<T>, map: (data: T) => U): Promise<Result<U>> {
   const result = await toResult(call);
   return result.success ? ok(map(result.data)) : result;
+}
+
+/**
+ * L'ouverture d'un flux d'événements (un appel d'openapi-fetch fait avec `parseAs: 'stream'`) : son corps à lire
+ * au fil de l'eau, un refus définitif, ou une panne passagère. Jamais une exception.
+ *
+ * - `404` et les autres refus de la demande : le flux n'existe pas pour cette personne, on n'y revient pas ;
+ * - plus de session : la requête n'est pas partie, on n'y revient pas ;
+ * - `401` encore, après que le client a renouvelé la session et rejoué la requête (ou n'a pas pu la renouveler) :
+ *   le jeton est refusé ;
+ * - `408`, `425`, `429`, `5xx`, pas de réseau, une réponse qui n'est pas un flux (un portail captif) : on réessaiera ;
+ * - une réponse sans corps à lire au fil de l'eau : ce `fetch` ne sait pas le faire, pas de flux ici.
+ */
+export async function openStream(call: Call<unknown>): Promise<OpenedStream> {
+  try {
+    const { response } = await call;
+    if (!response.ok) {
+      // openapi-fetch a déjà lu le corps de l'erreur : rien ne reste ouvert.
+      const { status } = response;
+      if (status === 401) return { kind: 'unauthorized' };
+      const transient = status === 408 || status === 425 || status === 429 || status >= 500;
+      return { kind: transient ? 'unavailable' : 'gone' };
+    }
+    const { body } = response;
+    if (!body) return { kind: 'gone' };
+    if (!(response.headers.get('Content-Type') ?? '').includes('text/event-stream')) {
+      // Une page d'un portail captif, par exemple : ce n'est pas le flux.
+      void body.cancel().catch(() => undefined);
+      return { kind: 'unavailable' };
+    }
+    return { kind: 'stream', body };
+  } catch (cause) {
+    return { kind: cause instanceof SignedOutError ? 'gone' : 'unavailable' };
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
