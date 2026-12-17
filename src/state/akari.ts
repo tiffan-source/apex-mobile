@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 import {
   isWriteTool,
   permissionRequestOf,
@@ -32,6 +33,12 @@ import { useCurrentUser } from './session';
  * ramènerait l'état d'avant : la demande d'accord reviendrait, ou le tour semblerait fini).
  */
 
+/**
+ * Le plus long délai qu'un minuteur sait attendre (2^31 - 1 ms, près de 25 jours) : au-delà, il partirait tout de
+ * suite. Un quota qui se relève plus tard est regardé au retour de l'application au premier plan.
+ */
+export const LONGEST_TIMER_DELAY_MS = 2_147_483_647;
+
 export type AkariConversation = {
   readonly messages: readonly ThreadMessage[];
   /** L'historique est là (ou n'a pas pu l'être) : une conversation vide est alors vraiment vide. */
@@ -48,8 +55,9 @@ export type AkariConversation = {
   /** Le dernier tour a été interrompu (IA indisponible…) : la personne peut renvoyer son message. */
   readonly interrupted: boolean;
   /**
-   * Ce que dit Akari quand le compte ne lui permet pas de répondre (quota épuisé, aucun droit) : une réplique en
-   * fin de fil, qui s'efface à l'envoi suivant. Le serveur reste seul juge : l'envoi n'est jamais fermé d'ici.
+   * Ce que dit Akari quand le compte ne lui permet pas de répondre (quota épuisé, aucun droit) : une réplique du
+   * fil, qui s'en va au prochain message accepté ou quand le quota se relève. Le serveur reste seul juge :
+   * l'envoi n'est jamais fermé d'ici.
    */
   readonly quota: string | null;
   /** Envoie un message ; vrai s'il est parti. Refusé, il revient dans la zone de réponse. */
@@ -70,9 +78,31 @@ export function useAkari(objectiveId: string, enabled: boolean): AkariConversati
   const sequence = useRef(0);
   /** Les envois et réponses en route : l'état n'est pas interrogé pendant ce temps. */
   const sending = useRef(0);
-  /** La réplique d'Akari sur le quota, et la conversation où elle a été dite. */
-  const [refused, setRefused] = useState<{ readonly key: string; readonly text: string } | null>(null);
+  /** La réplique d'Akari sur le quota, la conversation où elle a été dite, et l'instant où le quota se relève. */
+  const [refused, setRefused] = useState<{
+    readonly key: string;
+    readonly text: string;
+    readonly until: Date | null;
+  } | null>(null);
   const conversationKey = `${userId ?? ''}/${objectiveId}`;
+
+  // Le quota se relève à cet instant : la réplique qui disait d'attendre s'en va. Le serveur reste seul juge :
+  // l'horloge de l'appareil ne fait que retirer une phrase. Une application en veille n'a pas de minuteur : au
+  // retour au premier plan, l'instant est regardé de nouveau (comme le jour courant, `useToday`).
+  const until = refused?.until ?? null;
+  useEffect(() => {
+    if (!until) return undefined;
+    const forget = () => setRefused((current) => (current?.until === until ? null : current));
+    const delay = until.getTime() - Date.now();
+    const timer = delay <= LONGEST_TIMER_DELAY_MS ? setTimeout(forget, Math.max(delay, 0)) : null;
+    const subscription = AppState.addEventListener('change', (status) => {
+      if (status === 'active' && until.getTime() <= Date.now()) forget();
+    });
+    return () => {
+      if (timer !== null) clearTimeout(timer);
+      subscription.remove();
+    };
+  }, [until]);
 
   /** Un état du workflow arrive : son dernier message rejoint le fil, sans recharger la conversation. */
   const absorb = useCallback(
@@ -153,8 +183,6 @@ export function useAkari(objectiveId: string, enabled: boolean): AkariConversati
       if (!message) return false;
       sequence.current += 1;
       const pending = pendingMessage(message, sequence.current);
-      // Un nouvel envoi : ce qu'Akari disait du quota s'efface, le serveur dira ce qu'il en est maintenant.
-      setRefused(null);
       queryClient.setQueryData<ThreadMessage[]>(messagesKey, (current) => [...(current ?? []), pending]);
       const previous = queryClient.getQueryData<WorkflowState>(stateKey);
       const result = await post(async () => {
@@ -179,7 +207,7 @@ export function useAkari(objectiveId: string, enabled: boolean): AkariConversati
         const refusal = sendRefusal(result.error);
         if (refusal.kind === 'reply') {
           // Le quota : Akari le dit dans le fil, qui ne se lit pas à voix haute de lui-même.
-          setRefused({ key: conversationKey, text: refusal.text });
+          setRefused({ key: conversationKey, text: refusal.text, until: refusal.until });
           announcements.announce(refusal.text);
         } else {
           announcements.report(refusal.text);
@@ -187,6 +215,8 @@ export function useAkari(objectiveId: string, enabled: boolean): AkariConversati
         void workflow.refetch();
         return false;
       }
+      // Accepté : le compte permet d'écrire à Akari, la réplique qui disait le contraire s'en va.
+      setRefused(null);
       await settle(previous, result.data);
       return true;
     },

@@ -10,7 +10,8 @@ import { NBSP, typeset } from '../shared/typography';
  *
  * Akari le dit lui-même, dans le fil, et donne le moment du retour à l'heure de la personne : minuit UTC n'est
  * pas minuit chez elle. Le serveur reste seul juge : la zone de réponse ne se ferme pas, une règle peut changer
- * à tout instant.
+ * à tout instant. Les phrases sont celles du client web (`quota.mapper.ts`) : la même personne lit la même chose
+ * sur ses deux écrans.
  */
 
 /** Le quota de la personne est épuisé. */
@@ -30,7 +31,7 @@ export type AkariQuota = {
   /** Celles déjà comptées. */
   readonly used: number;
   readonly window: AkariQuotaWindow;
-  /** L'instant où la fenêtre repart de zéro ; null pour `total`, qui ne repart jamais. */
+  /** Le début de la fenêtre suivante ; null pour `total`, qui ne se relève pas, ou si la date ne se lit pas. */
   readonly resetsAt: Date | null;
 };
 
@@ -42,7 +43,10 @@ export function isAkariRefusal(failure: Failure): boolean {
 const isCount = (value: unknown): value is number =>
   typeof value === 'number' && Number.isInteger(value) && value >= 0;
 
-/** Le quota que détaille un refus ; null pour un autre code, ou si le détail manque ou ne se lit pas. */
+/**
+ * Le quota que détaille un refus ; null pour un autre code, ou si la limite ne se lit pas : Akari dit alors le
+ * refus sans chiffres, plutôt que d'en deviner. Une date de retour absente ou illisible ne retire que le retour.
+ */
 export function akariQuotaOf(failure: Failure): AkariQuota | null {
   if (failure.code !== AKARI_QUOTA_EXCEEDED) return null;
   const facts = factsOf(failure);
@@ -50,10 +54,23 @@ export function akariQuotaOf(failure: Failure): AkariQuota | null {
   const { limit, used, window, resetsAt } = facts;
   if (!isCount(limit) || !isCount(used)) return null;
   if (typeof window !== 'string' || !WINDOWS.includes(window)) return null;
-  if (resetsAt !== null && typeof resetsAt !== 'string') return null;
-  const reset = resetsAt === null ? null : new Date(resetsAt);
-  if (reset && Number.isNaN(reset.getTime())) return null;
-  return { limit, used, window: window as AkariQuotaWindow, resetsAt: reset };
+  const reset = typeof resetsAt === 'string' ? new Date(resetsAt) : null;
+  return {
+    limit,
+    used,
+    window: window as AkariQuotaWindow,
+    resetsAt: reset && !Number.isNaN(reset.getTime()) ? reset : null,
+  };
+}
+
+/**
+ * Le moment où le quota se relève, s'il est à venir : le début de la fenêtre suivante. Null pour une limite
+ * « au total », qui ne se relève pas, et pour une date absente ou déjà passée (l'envoi suivant dira ce qu'il en
+ * est).
+ */
+export function quotaReset(quota: AkariQuota | null, now: Date = new Date()): Date | null {
+  if (!quota?.resetsAt || quota.window === 'total') return null;
+  return quota.resetsAt.getTime() <= now.getTime() ? null : quota.resetsAt;
 }
 
 /** Un instant, à l'heure de la personne. */
@@ -97,32 +114,26 @@ const MONTHS = [
 const dayRank = (moment: LocalMoment) =>
   Math.round(Date.UTC(moment.year, moment.month, moment.day) / 86_400_000);
 
-/** « 1 h », « 5 h 30 », « midi » ; vide à minuit, qui se dit autrement selon le jour. */
+/** « minuit », « midi », « 1 h », « 5 h 30 ». */
 function hourOf(moment: LocalMoment): string {
   const { hours, minutes } = moment;
-  if (hours === 0 && minutes === 0) return '';
-  if (hours === 12 && minutes === 0) return 'midi';
+  if (minutes === 0 && hours === 0) return 'minuit';
+  if (minutes === 0 && hours === 12) return 'midi';
   const minutesPart = minutes === 0 ? '' : `${NBSP}${String(minutes).padStart(2, '0')}`;
   return `${hours}${NBSP}h${minutesPart}`;
 }
 
-/**
- * Le moment du retour : « demain à 1 h », « aujourd'hui à 19 h », « à minuit », « le 1er janvier à 1 h ». Vide
- * quand la fenêtre ne repart jamais, ou qu'elle est déjà repartie.
- */
-export function returnMoment(resetsAt: Date | null, now: Date, clock: LocalClock = DEVICE_CLOCK): string {
-  if (!resetsAt || resetsAt.getTime() <= now.getTime()) return '';
-  const moment = clock(resetsAt);
-  const days = dayRank(moment) - dayRank(clock(now));
-  const hour = hourOf(moment);
-  if (days <= 0) return hour ? `aujourd'hui à ${hour}` : '';
-  // Minuit, ce soir : le jour qui vient commence.
-  if (days === 1) return hour ? `demain à ${hour}` : 'à minuit';
-  const date = `le ${moment.day === 1 ? '1er' : moment.day} ${MONTHS[moment.month] ?? ''}`.trim();
-  return hour ? `${date} à ${hour}` : date;
+/** Le moment du retour : « aujourd'hui à 19 h », « demain à 1 h », « le 1er janvier à 1 h ». */
+export function returnMoment(resetsAt: Date, now: Date, clock: LocalClock = DEVICE_CLOCK): string {
+  const back = clock(resetsAt);
+  const days = dayRank(back) - dayRank(clock(now));
+  const hour = `à ${hourOf(back)}`;
+  if (days === 0) return `aujourd'hui ${hour}`;
+  if (days === 1) return `demain ${hour}`;
+  return `le ${back.day === 1 ? '1er' : back.day} ${MONTHS[back.month] ?? ''} ${hour}`;
 }
 
-/** Ce que dit Akari quand le compte de la personne ne lui permet pas de répondre, sans dire pourquoi. */
+/** Ce que dit Akari quand le compte de la personne ne lui permet pas de répondre, sans chiffres à donner. */
 export const AKARI_NOT_ALLOWED = "Ton compte ne me permet pas de te répondre pour l'instant.";
 
 const PER_WINDOW: Readonly<Record<AkariQuotaWindow, string>> = {
@@ -133,14 +144,14 @@ const PER_WINDOW: Readonly<Record<AkariQuotaWindow, string>> = {
 
 /**
  * La réplique d'Akari quand un message est refusé parce que le compte ne lui permet pas de répondre (voix
- * d'Empreinte) :
+ * d'Empreinte) : sa limite, puis le moment où il répondra de nouveau, s'il y en a un.
  *
  * - `total` : « Ton compte me permet 3 réponses, et je te les ai données. » ;
  * - `day` : « Ton compte me permet 10 réponses par jour, et je te les ai données. Je te retrouve demain à 1 h. » ;
  * - `month` : « Ton compte me permet 50 réponses par mois, et je te les ai données. Je te retrouve le 1er janvier
  *   à 1 h. » ;
- * - aucun rôle n'ouvre Akari (`FORBIDDEN`), une limite à zéro, ou un détail qui ne se lit pas : « Ton compte ne me
- *   permet pas de te répondre pour l'instant. »
+ * - aucun rôle n'ouvre Akari (`FORBIDDEN`), une limite à zéro, ou une limite qui ne se lit pas : « Ton compte ne
+ *   me permet pas de te répondre pour l'instant. »
  */
 export function quotaReply(
   failure: Failure,
@@ -151,6 +162,7 @@ export function quotaReply(
   if (!quota || quota.limit === 0) return typeset(AKARI_NOT_ALLOWED);
   const allowed = `Ton compte me permet ${compter(quota.limit, 'réponse')}${PER_WINDOW[quota.window]}`;
   const given = quota.limit === 1 ? "je te l'ai donnée" : 'je te les ai données';
-  const back = returnMoment(quota.resetsAt, now, clock);
-  return typeset(`${allowed}, et ${given}.${back ? ` Je te retrouve ${back}.` : ''}`);
+  const reset = quotaReset(quota, now);
+  const back = reset ? ` Je te retrouve ${returnMoment(reset, now, clock)}.` : '';
+  return typeset(`${allowed}, et ${given}.${back}`);
 }

@@ -8,6 +8,7 @@ import {
   akariQuotaOf,
   isAkariRefusal,
   quotaReply,
+  quotaReset,
   returnMoment,
   type LocalClock,
 } from './quota';
@@ -76,11 +77,20 @@ describe("le quota d'Akari", () => {
     ['une limite à virgule', { limit: 2.5, used: 2, window: 'total', resetsAt: null }],
     ['sans compte', { limit: 3, window: 'total', resetsAt: null }],
     ['une fenêtre inconnue', { limit: 3, used: 3, window: 'week', resetsAt: null }],
-    ['sans remise à zéro', { limit: 3, used: 3, window: 'day' }],
-    ['une date illisible', { limit: 3, used: 3, window: 'day', resetsAt: 'demain' }],
   ])('ne devine rien : %s', (_cas, details) => {
     expect(akariQuotaOf(refusal(details))).toBeNull();
     expect(quotaReply(refusal(details), NOW, PARIS)).toBe(AKARI_NOT_ALLOWED);
+  });
+
+  it.each([
+    ['absente', { limit: 3, used: 3, window: 'day' }],
+    ['illisible', { limit: 3, used: 3, window: 'day', resetsAt: 'demain' }],
+    ["d'un autre type", { limit: 3, used: 3, window: 'day', resetsAt: 1_797_552_000_000 }],
+  ])('une date de retour %s ne retire que le retour : la limite se lit', (_cas, details) => {
+    expect(akariQuotaOf(refusal(details))).toEqual({ limit: 3, used: 3, window: 'day', resetsAt: null });
+    expect(quotaReply(refusal(details), NOW, PARIS)).toBe(
+      'Ton compte me permet 3 réponses par jour, et je te les ai données.',
+    );
   });
 
   it("ne lit le quota que d'un refus de quota", () => {
@@ -115,9 +125,9 @@ describe('ce que dit Akari quand le compte ne lui permet pas de répondre', () =
     expect(quotaReply(exceeded, NOW, NEW_YORK)).toBe(
       `Ton compte me permet 10 réponses par jour, et je te les ai données. Je te retrouve aujourd'hui à 19${NBSP}h.`,
     );
-    // À Lomé, l'heure est celle d'UTC : le jour qui vient commence à minuit.
+    // À Lomé, l'heure est celle d'UTC.
     expect(quotaReply(exceeded, NOW, LOME)).toBe(
-      'Ton compte me permet 10 réponses par jour, et je te les ai données. Je te retrouve à minuit.',
+      'Ton compte me permet 10 réponses par jour, et je te les ai données. Je te retrouve demain à minuit.',
     );
     // Un fuseau à la demi-heure.
     expect(quotaReply(exceeded, NOW, KOLKATA)).toBe(
@@ -134,9 +144,8 @@ describe('ce que dit Akari quand le compte ne lui permet pas de répondre', () =
     expect(quotaReply(exceeded, NOW, NEW_YORK)).toBe(
       `Ton compte me permet 50 réponses par mois, et je te les ai données. Je te retrouve le 31 décembre à 19${NBSP}h.`,
     );
-    // À Lomé, à minuit : le jour suffit.
     expect(quotaReply(exceeded, NOW, LOME)).toBe(
-      'Ton compte me permet 50 réponses par mois, et je te les ai données. Je te retrouve le 1er janvier.',
+      'Ton compte me permet 50 réponses par mois, et je te les ai données. Je te retrouve le 1er janvier à minuit.',
     );
   });
 
@@ -157,15 +166,34 @@ describe('ce que dit Akari quand le compte ne lui permet pas de répondre', () =
   });
 
   it('ne promet pas un retour déjà passé, ni un retour qui ne vient jamais', () => {
-    expect(returnMoment(null, NOW, PARIS)).toBe('');
-    expect(returnMoment(new Date('2026-12-17T00:00:00.000Z'), NOW, PARIS)).toBe('');
-    expect(
-      quotaReply(
-        refusal({ limit: 10, used: 10, window: 'day', resetsAt: '2026-12-17T00:00:00.000Z' }),
-        NOW,
-        PARIS,
-      ),
-    ).toBe('Ton compte me permet 10 réponses par jour, et je te les ai données.');
+    const passed = refusal({ limit: 10, used: 10, window: 'day', resetsAt: '2026-12-17T00:00:00.000Z' });
+    expect(quotaReset(akariQuotaOf(passed), NOW)).toBeNull();
+    expect(quotaReply(passed, NOW, PARIS)).toBe(
+      'Ton compte me permet 10 réponses par jour, et je te les ai données.',
+    );
+    // À l'instant même où il se relève, il n'y a plus rien à attendre.
+    const now = refusal({ limit: 10, used: 10, window: 'day', resetsAt: NOW.toISOString() });
+    expect(quotaReset(akariQuotaOf(now), NOW)).toBeNull();
+    // « Au total » ne se relève pas, même si le serveur rendait une date.
+    const total = refusal({ limit: 3, used: 3, window: 'total', resetsAt: TOMORROW_UTC });
+    expect(quotaReset(akariQuotaOf(total), NOW)).toBeNull();
+    expect(quotaReply(total, NOW, PARIS)).toBe('Ton compte me permet 3 réponses, et je te les ai données.');
+    expect(quotaReset(null, NOW)).toBeNull();
+  });
+
+  it('donne l’instant où le quota se relève, quand il est à venir', () => {
+    const day = refusal({ limit: 10, used: 10, window: 'day', resetsAt: TOMORROW_UTC });
+    expect(quotaReset(akariQuotaOf(day), NOW)).toEqual(new Date(TOMORROW_UTC));
+    const month = refusal({ limit: 50, used: 50, window: 'month', resetsAt: NEXT_MONTH_UTC });
+    expect(quotaReset(akariQuotaOf(month), NOW)).toEqual(new Date(NEXT_MONTH_UTC));
+  });
+
+  it('dit le jour même « aujourd’hui », à toute heure', () => {
+    expect(returnMoment(new Date('2026-12-17T15:00:00.000Z'), NOW, PARIS)).toBe(`aujourd'hui à 16${NBSP}h`);
+    expect(returnMoment(new Date('2026-12-17T11:00:00.000Z'), NOW, PARIS)).toBe("aujourd'hui à midi");
+    expect(returnMoment(new Date('2026-12-17T10:05:00.000Z'), NOW, PARIS)).toBe(
+      `aujourd'hui à 11${NBSP}h${NBSP}05`,
+    );
   });
 
   it('sans droit, ou avec une limite à zéro : la phrase qui ne promet rien', () => {
@@ -188,7 +216,9 @@ describe('ce que dit Akari quand le compte ne lui permet pas de répondre', () =
       quotaReply(refusal({ limit: 10, used: 10, window: 'day', resetsAt: TOMORROW_UTC }), NOW, PARIS),
       quotaReply(refusal({ limit: 10, used: 10, window: 'day', resetsAt: TOMORROW_UTC }), NOW, NEW_YORK),
       quotaReply(refusal({ limit: 10, used: 10, window: 'day', resetsAt: TOMORROW_UTC }), NOW, LOME),
+      quotaReply(refusal({ limit: 10, used: 10, window: 'day', resetsAt: TOMORROW_UTC }), NOW, KOLKATA),
       quotaReply(refusal({ limit: 50, used: 50, window: 'month', resetsAt: NEXT_MONTH_UTC }), NOW, PARIS),
+      quotaReply(refusal({ limit: 50, used: 50, window: 'month', resetsAt: NEXT_MONTH_UTC }), NOW, LOME),
       AKARI_NOT_ALLOWED,
     ];
     for (const phrase of phrases) expect(voiceIssues(phrase)).toEqual([]);
@@ -200,11 +230,27 @@ describe('un message refusé', () => {
     expect(sendRefusal(refusal({ limit: 3, used: 3, window: 'total', resetsAt: null }), NOW, PARIS)).toEqual({
       kind: 'reply',
       text: 'Ton compte me permet 3 réponses, et je te les ai données.',
+      until: null,
     });
     expect(sendRefusal(refusal(undefined, 'FORBIDDEN'), NOW, PARIS)).toEqual({
       kind: 'reply',
       text: AKARI_NOT_ALLOWED,
+      until: null,
     });
+  });
+
+  it('un quota qui se relève : la réplique sait jusqu’à quand elle vaut', () => {
+    expect(
+      sendRefusal(refusal({ limit: 10, used: 10, window: 'day', resetsAt: TOMORROW_UTC }), NOW, PARIS),
+    ).toEqual({
+      kind: 'reply',
+      text: `Ton compte me permet 10 réponses par jour, et je te les ai données. Je te retrouve demain à 1${NBSP}h.`,
+      until: new Date(TOMORROW_UTC),
+    });
+    // Une limite à zéro ferme Akari sans le dire en chiffres, mais elle se relève aussi : la réplique s'en ira.
+    expect(
+      sendRefusal(refusal({ limit: 0, used: 0, window: 'day', resetsAt: TOMORROW_UTC }), NOW, PARIS),
+    ).toEqual({ kind: 'reply', text: AKARI_NOT_ALLOWED, until: new Date(TOMORROW_UTC) });
   });
 
   it.each([

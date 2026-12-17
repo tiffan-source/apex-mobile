@@ -8,7 +8,7 @@ import {
   type PermissionRequest,
   type WorkflowActivity,
 } from './assistant';
-import { isAkariRefusal, quotaReply, type LocalClock } from './quota';
+import { akariQuotaOf, isAkariRefusal, quotaReply, quotaReset, type LocalClock } from './quota';
 import type { Failure } from '../shared/result';
 import { typeset, typesetTexts } from '../shared/typography';
 
@@ -136,8 +136,9 @@ export const ACCEPT_ACTION = 'accepter';
 export const DECLINE_ACTION = 'pas-maintenant';
 
 /**
- * Les répliques : les messages, puis l'invitation d'Akari, le journal du tour en cours et sa demande d'accord,
- * avec leurs boutons ; en fin de fil, ce qu'Akari dit quand le compte ne lui permet pas de répondre.
+ * Les répliques : les messages, puis ce que le compte ne permet pas à Akari (quota épuisé, aucun droit), son
+ * invitation, le journal du tour en cours et sa demande d'accord, avec leurs boutons. Akari n'invite pas à ce
+ * que le compte ne lui permet pas : sa réplique sur le quota prend la place de l'invitation.
  */
 export function buildReplies(input: {
   messages: readonly ThreadMessage[];
@@ -156,7 +157,18 @@ export function buildReplies(input: {
     pending: isPendingMessage(message),
     actions: [],
   }));
-  if (input.invitation) {
+  if (input.quota) {
+    // Sans bouton : rien, dans l'application, ne change ce que le compte permet. La zone de réponse reste
+    // ouverte : le serveur est seul juge du prochain envoi.
+    replies.push({
+      id: QUOTA_REPLY_ID,
+      speaker: 'akari',
+      text: input.quota,
+      markdown: false,
+      pending: false,
+      actions: [],
+    });
+  } else if (input.invitation) {
     replies.push({
       id: INVITATION_REPLY_ID,
       speaker: 'akari',
@@ -191,16 +203,6 @@ export function buildReplies(input: {
       ],
     });
   }
-  if (input.quota) {
-    replies.push({
-      id: QUOTA_REPLY_ID,
-      speaker: 'akari',
-      text: input.quota,
-      markdown: false,
-      pending: false,
-      actions: [],
-    });
-  }
   return replies;
 }
 
@@ -220,15 +222,23 @@ export const AKARI_TEXTS = typesetTexts({
 
 /**
  * Ce que l'écran fait d'un message refusé. Le compte ne permet pas à Akari de répondre (quota épuisé, aucun
- * droit) : Akari le dit dans le fil, là où la personne regarde (`reply`). Tout autre refus est signalé dans la
- * note en haut de l'écran (`report`). Dans les deux cas, le message revient dans la zone de réponse.
+ * droit) : Akari le dit dans le fil, là où la personne regarde (`reply`), jusqu'au prochain message accepté ou
+ * jusqu'au moment où le quota se relève (`until` ; null s'il ne se relève pas). Tout autre refus est signalé dans
+ * la note en haut de l'écran (`report`). Dans les deux cas, le message revient dans la zone de réponse.
  */
 export type SendRefusal =
-  { readonly kind: 'reply'; readonly text: string } | { readonly kind: 'report'; readonly text: string };
+  | { readonly kind: 'reply'; readonly text: string; readonly until: Date | null }
+  | { readonly kind: 'report'; readonly text: string };
 
 /** La phrase qui répond à un message refusé, d'après le code du serveur : jamais son message technique. */
 export function sendRefusal(failure: Failure, now: Date = new Date(), clock?: LocalClock): SendRefusal {
-  if (isAkariRefusal(failure)) return { kind: 'reply', text: quotaReply(failure, now, clock) };
+  if (isAkariRefusal(failure)) {
+    return {
+      kind: 'reply',
+      text: quotaReply(failure, now, clock),
+      until: quotaReset(akariQuotaOf(failure), now),
+    };
+  }
   switch (failure.code) {
     case 'WORKFLOW_BUSY':
       return { kind: 'report', text: AKARI_TEXTS.busy };
