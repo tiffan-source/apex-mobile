@@ -1,5 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { AkariWritesWatcher } from '@/application/akari/akari-writes';
+import { FreshRolesAssistant } from '@/application/akari/fresh-roles-assistant';
 import { AnnouncementCenter } from '@/application/announcements/announcement-center';
 import { Eraser } from '@/application/objectives/eraser';
 import { createTemporaryIds } from '@/application/objectives/objectives-cache';
@@ -43,6 +44,8 @@ export function assembleServices(adapters: Adapters, queryClient: QueryClient): 
     ...(adapters.clock ? { clock: adapters.clock } : {}),
   });
   const gateways = adapters.gateways(session);
+  // Un message refusé faute de quota ou de droit renouvelle la session une fois, pour prendre un rôle neuf.
+  const assistant = new FreshRolesAssistant(gateways.assistant, session);
   const announcements = new AnnouncementCenter(adapters.announcer);
   // Une lecture qui n'aboutit pas (le premier chargement des objectifs, une conversation) est signalée une fois.
   reportLoadFailures(queryClient, announcements);
@@ -63,7 +66,7 @@ export function assembleServices(adapters: Adapters, queryClient: QueryClient): 
   const loader = new ObjectivesLoader({ gateway: gateways.objectives, writes, cache });
   const eraser = new Eraser(commands);
   const akariWrites = new AkariWritesWatcher({
-    assistant: gateways.assistant,
+    assistant,
     onObjectivesChanged: rereadObjectives,
     ...(adapters.timers ? { timers: adapters.timers } : {}),
   });
@@ -81,7 +84,7 @@ export function assembleServices(adapters: Adapters, queryClient: QueryClient): 
   return {
     session,
     objectives: { loader, commands, eraser },
-    assistant: gateways.assistant,
+    assistant,
     akariWrites,
     announcements,
     preferences: adapters.preferences,

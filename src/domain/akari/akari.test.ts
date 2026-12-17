@@ -28,6 +28,7 @@ import {
   INVITATION_REPLY_ID,
   PERMISSION_REPLY_ID,
   JOURNAL_REPLY_ID,
+  QUOTA_REPLY_ID,
   buildReplies,
   pendingMessage,
   statusLine,
@@ -251,6 +252,62 @@ describe('la conversation', () => {
     ]);
     expect(replies[1]).toMatchObject({ speaker: 'akari', journal: ["J'ai noté ton message."], actions: [] });
     expect(buildReplies({ messages: [], invitation: null, journal: [], permission: null })).toEqual([]);
+  });
+
+  it('pose après les messages ce qu’Akari dit du quota, sans bouton', () => {
+    const quota = 'Ton compte me permet 3 réponses, et je te les ai données.';
+    const replies = buildReplies({
+      messages: [
+        { id: 'm1', speaker: 'personne', text: 'Salut', createdAt: at(1) },
+        { id: 'm2', speaker: 'akari', text: 'Bonjour.', createdAt: at(2) },
+      ],
+      invitation: null,
+      permission: null,
+      quota,
+    });
+
+    expect(replies.map((reply) => reply.id)).toEqual(['m1', 'm2', QUOTA_REPLY_ID]);
+    expect(replies[2]).toEqual({
+      id: QUOTA_REPLY_ID,
+      speaker: 'akari',
+      text: quota,
+      markdown: false,
+      pending: false,
+      actions: [],
+    });
+    expect(
+      buildReplies({ messages: [], invitation: null, permission: null, quota: null }).map(
+        (reply) => reply.id,
+      ),
+    ).toEqual([]);
+  });
+
+  it('n’invite pas à ce que le compte ne permet pas : la réplique sur le quota prend la place', () => {
+    const quota = 'Ton compte me permet 3 réponses, et je te les ai données.';
+    const invitation = objectiveInvitation('Apprendre le piano');
+    expect(
+      buildReplies({ messages: [], invitation, permission: null, quota }).map((reply) => reply.id),
+    ).toEqual([QUOTA_REPLY_ID]);
+    // Le quota se relève, ou un message est accepté : la réplique s'en va, l'invitation revient.
+    expect(
+      buildReplies({ messages: [], invitation, permission: null, quota: null }).map((reply) => reply.id),
+    ).toEqual([INVITATION_REPLY_ID]);
+  });
+
+  it('garde la réplique sur le quota avant le journal et la demande d’un tour joué ailleurs', () => {
+    const replies = buildReplies({
+      messages: [{ id: 'm1', speaker: 'personne', text: 'Salut', createdAt: at(1) }],
+      invitation: null,
+      journal: ["J'ai noté ton message."],
+      permission: { kind: 'stage', title: 'Solfège', parentId: 'o' },
+      quota: 'Ton compte me permet 3 réponses, et je te les ai données.',
+    });
+    expect(replies.map((reply) => reply.id)).toEqual([
+      'm1',
+      QUOTA_REPLY_ID,
+      JOURNAL_REPLY_ID,
+      PERMISSION_REPLY_ID,
+    ]);
   });
 
   it('écrit la ligne d’état', () => {

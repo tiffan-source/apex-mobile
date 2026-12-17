@@ -9,8 +9,10 @@ export class SessionClosedError extends Error {
 /**
  * La file des écritures, reprise du client web (`write-queue.ts`).
  *
- * - Les écritures partent une par une, dans l'ordre des gestes : les cas d'usage d'Apex Brain relisent puis
- *   réenregistrent un objectif entier, deux écritures simultanées pourraient s'écraser en base.
+ * - Les écritures partent une par une, dans l'ordre des gestes : renommer puis cocher un pas arrive dans cet
+ *   ordre, et chaque geste part de ce que le précédent a laissé. (La file ne protège plus la base : depuis
+ *   l'ADR 0011 d'Apex Brain, une commande n'écrit qu'un élément et les champs qu'elle change, et deux écritures
+ *   simultanées ne s'écrasent plus.)
  * - Aucune réponse n'est perdue : chaque geste reçoit la sienne (id définitif, retour en arrière, annonce).
  * - Un geste fait sur un élément optimiste (id temporaire) part avec l'id définitif : sa création passe avant
  *   lui dans la file, et `link()` retient la correspondance que `resolve()` retrouve.

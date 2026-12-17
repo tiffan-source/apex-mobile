@@ -9,7 +9,7 @@ import {
   creerStyles,
   useTheme,
 } from '@empreinte-studio/react-native';
-import { identityOf } from '@/domain/session/user';
+import { highestRole, identityOf } from '@/domain/session/user';
 import { useAnnouncements } from '@/state/announcements';
 import { useCurrentUser, useSessionActions } from '@/state/session';
 import { pas } from '@/ui/fondations';
@@ -32,9 +32,10 @@ const useStyles = creerStyles(() => ({
 }));
 
 /**
- * Les réglages, comme le menu « Réglages » du client web : la personne (son initiale et son nom), le thème
- * (Jour, Nuit, ou comme l'appareil), et, propre au téléphone, la déconnexion : le coffre de l'appareil garde la
- * session jusque-là.
+ * Les réglages, comme le menu « Réglages » du client web : la personne (son initiale, son nom et son type de
+ * compte), le thème (Jour, Nuit, ou comme l'appareil), et, propre au téléphone, la déconnexion : le coffre de
+ * l'appareil garde la session jusque-là. Le type de compte vient du rôle le plus élevé de la personne ; il
+ * renseigne, il n'ouvre ni ne ferme rien ici.
  */
 export function SettingsSheet() {
   const styles = useStyles();
@@ -44,6 +45,7 @@ export function SettingsSheet() {
   const { signOut } = useSessionActions();
   const announcements = useAnnouncements();
   const identity = identityOf(user);
+  const role = highestRole(user);
   const version = Constants.expoConfig?.version;
 
   return (
@@ -80,9 +82,16 @@ export function SettingsSheet() {
         {identity ? (
           <View style={styles.personne}>
             <EInitiale nom={identity} />
-            <ETexte variante="detail" numberOfLines={1} style={styles.identite}>
-              {identity}
-            </ETexte>
+            <View style={styles.identite}>
+              <ETexte variante="detail" numberOfLines={1}>
+                {identity}
+              </ETexte>
+              {role ? (
+                <ETexte variante="repere" couleur="encre-douce" testID="type-de-compte">
+                  {T.accountKinds[role]}
+                </ETexte>
+              ) : null}
+            </View>
           </View>
         ) : null}
         <ETexte variante="detail" couleur="encre-douce">

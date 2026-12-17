@@ -134,6 +134,7 @@ function AkariConversationScreen({
     invitation,
     journal: journalLines(akari.activity),
     permission: akari.permission,
+    quota: akari.quota,
     stageTitleOf,
   });
 
@@ -154,16 +155,22 @@ function AkariConversationScreen({
     interrupted: akari.interrupted,
   });
 
-  const say = async (text: string): Promise<boolean> => {
+  /** Envoie un message ; vrai s'il est parti. `invited` : c'est le message d'une invitation, pas un message écrit. */
+  const say = async (text: string, invited = false): Promise<boolean> => {
     const message = text.trim();
     if (!message || !akari.ready) return false;
     setSpoke(true);
-    return akari.send(message);
+    const sent = await akari.send(message);
+    // Refusé, un message écrit revient dans la zone de réponse (EComposeur le reprend). Celui d'une invitation
+    // n'y a pas sa place : c'est l'invitation qui revient (quand ce qu'Akari dit du quota s'en va, si c'est le
+    // compte qui ne le permet pas), et rien n'est à réécrire.
+    if (!sent && invited) setSpoke(false);
+    return sent;
   };
 
   const act = (reply: Reply | undefined, actionId: string) => {
     if (!reply) return;
-    if (reply.invitation) void say(reply.invitation.message);
+    if (reply.invitation) void say(reply.invitation.message, true);
     else if (reply.id === PERMISSION_REPLY_ID) void akari.respond(actionId === ACCEPT_ACTION);
   };
 
@@ -198,7 +205,7 @@ function AkariConversationScreen({
           indication={T.composer.hint}
           libelleEnvoyer={T.composer.send}
           pret={akari.ready}
-          onEnvoyer={say}
+          onEnvoyer={(text) => say(text)}
           testID="composeur"
         />
       }

@@ -8,10 +8,16 @@ import type {
 } from '@/domain/akari/assistant';
 import type { ObjectivesSnapshot } from '@/domain/objectives/objective';
 import { EMPTY_SNAPSHOT } from '@/domain/objectives/objective';
-import { fail, ok, type Result } from '@/domain/shared/result';
-import type { Session, User } from '@/domain/session/user';
+import type { AkariQuotaWindow } from '@/domain/akari/quota';
+import { fail, ok, type Failure, type Result } from '@/domain/shared/result';
+import type { Role, Session, User } from '@/domain/session/user';
 import type { ObjectivesCache } from '@/application/objectives/objectives-cache';
-import type { AssistantGateway, Conversation } from '@/application/ports/assistant-gateway';
+import type {
+  AssistantEvent,
+  AssistantEventsListener,
+  AssistantGateway,
+  Conversation,
+} from '@/application/ports/assistant-gateway';
 import type { AuthGateway, Credentials, Registered, SignedIn } from '@/application/ports/auth-gateway';
 import type {
   Announcer,
@@ -93,15 +99,44 @@ export function sessionFor(label: string, now: number, ttlMs = 60 * 60 * 1000): 
   };
 }
 
-export const ALICE: User = { id: 'u-alice', name: 'Alice Martin', email: 'alice@apex.test' };
+export const ALICE: User = {
+  id: 'u-alice',
+  name: 'Alice Martin',
+  email: 'alice@apex.test',
+  roles: ['standard'],
+};
 
 /** Le statut qu'Apex Brain rend avec chaque code d'erreur ; sans réponse (réseau, délai), aucun. */
 const STATUS_OF_CODE: Readonly<Record<string, number>> = {
   INVALID_SESSION: 401,
   VALIDATION_ERROR: 400,
+  FORBIDDEN: 403,
+  AKARI_QUOTA_EXCEEDED: 403,
+  WORKFLOW_BUSY: 409,
+  NO_PENDING_PERMISSION: 409,
   TOO_MANY_REQUESTS: 429,
   UNKNOWN_ERROR: 500,
 };
+
+/** Le refus d'Apex Brain quand le quota d'Akari est épuisé : `403 AKARI_QUOTA_EXCEEDED`, avec son détail. */
+export function quotaExceeded(quota: {
+  readonly limit: number;
+  readonly used?: number;
+  readonly window: AkariQuotaWindow;
+  readonly resetsAt?: string | null;
+}): Failure {
+  return {
+    code: 'AKARI_QUOTA_EXCEEDED',
+    message: `Akari message quota exceeded (${quota.used ?? quota.limit}/${quota.limit}, window ${quota.window})`,
+    status: 403,
+    details: {
+      limit: quota.limit,
+      used: quota.used ?? quota.limit,
+      window: quota.window,
+      resetsAt: quota.resetsAt ?? null,
+    },
+  };
+}
 
 /** L'authentification d'Apex Brain, en mémoire. */
 export class InMemoryAuthGateway implements AuthGateway {
@@ -111,8 +146,10 @@ export class InMemoryAuthGateway implements AuthGateway {
   /** Les jetons d'accès que le serveur accepte. */
   readonly validAccessTokens = new Set<string>();
   accounts = new Map<string, { password: string; user: User; confirmed: boolean }>();
-  /** La personne de chaque jeton émis (d'accès ou de renouvellement). */
+  /** La personne de chaque jeton émis (d'accès ou de renouvellement), telle qu'elle était à l'émission. */
   private readonly owners = new Map<string, User>();
+  /** Les rôles donnés depuis à une personne : ils entrent dans son prochain jeton. */
+  private readonly granted = new Map<string, readonly Role[]>();
   private sequence = 0;
   private refreshFailure: string | null = null;
 
@@ -127,11 +164,30 @@ export class InMemoryAuthGateway implements AuthGateway {
     this.refreshFailure = code;
   }
 
+  /**
+   * Change les rôles d'une personne, comme un admin dans Supabase. Apex Brain les lit dans le jeton : ils ne
+   * comptent qu'à la prochaine connexion ou au prochain renouvellement de session.
+   */
+  setRoles(userId: string, roles: readonly Role[]): void {
+    this.granted.set(userId, roles);
+  }
+
+  /** La personne telle que le serveur la décrit maintenant, avec ses rôles du moment. */
+  private current(user: User): User {
+    const roles = this.granted.get(user.id);
+    return roles ? { ...user, roles } : user;
+  }
+
   async register(credentials: Credentials): Promise<Result<Registered>> {
     this.calls.push('register');
     if (this.accounts.has(credentials.email))
       return fail({ code: 'USER_ALREADY_EXIST', message: 'exists', status: 409 });
-    const user: User = { id: `u-${credentials.email}`, name: credentials.email, email: credentials.email };
+    const user: User = {
+      id: `u-${credentials.email}`,
+      name: credentials.email,
+      email: credentials.email,
+      roles: ['standard'],
+    };
     this.addAccount(credentials.email, credentials.password, user, false);
     return ok({ user, session: null });
   }
@@ -142,7 +198,8 @@ export class InMemoryAuthGateway implements AuthGateway {
     if (!account || account.password !== credentials.password)
       return fail({ code: 'INVALID_CREDENTIALS', message: 'bad', status: 401 });
     if (!account.confirmed) return fail({ code: 'EMAIL_NOT_CONFIRMED', message: 'confirm', status: 403 });
-    return ok({ user: account.user, session: this.issue(undefined, account.user) });
+    const user = this.current(account.user);
+    return ok({ user, session: this.issue(undefined, user) });
   }
 
   async refresh(refreshToken: string): Promise<Result<SignedIn>> {
@@ -156,7 +213,7 @@ export class InMemoryAuthGateway implements AuthGateway {
     if (!this.validRefreshTokens.has(refreshToken))
       return fail({ code: 'INVALID_SESSION', message: 'gone', status: 401 });
     this.validRefreshTokens.delete(refreshToken);
-    const user = this.owners.get(refreshToken) ?? ALICE;
+    const user = this.current(this.owners.get(refreshToken) ?? ALICE);
     return ok({ user, session: this.issue(undefined, user) });
   }
 
@@ -194,11 +251,18 @@ export class ScriptedAssistantGateway implements AssistantGateway {
   readonly upcoming: WorkflowState[] = [];
   /** Les prochaines lectures de l'état échouent avec ces codes, dans l'ordre. */
   readonly stateFailures: string[] = [];
-  nextSendFailure: string | null = null;
+  /** Le prochain envoi est refusé : par ce code, ou par ce refus entier (son statut, son détail). */
+  nextSendFailure: string | Failure | null = null;
+  /** La prochaine réponse à une demande d'accord est refusée par ce code. */
+  nextPermissionFailure: string | null = null;
   /** Les lectures de l'état retenues : chacune rend l'état du moment où le serveur l'a traitée. */
   private heldStates: (() => void)[] | null = null;
   /** Les envois retenus (un message, une réponse à une demande d'accord), comme un serveur qui tarde à répondre. */
   private heldPosts: { promise: Promise<void>; release: () => void } | null = null;
+  /** Les flux d'événements ouverts, par objectif. */
+  private readonly streams = new Map<string, Set<AssistantEventsListener>>();
+  /** Le nombre de flux ouverts depuis le début, par objectif. */
+  readonly streamsOpened = new Map<string, number>();
 
   constructor(objectiveId = 'o1') {
     this.state = readyState(objectiveId);
@@ -239,9 +303,13 @@ export class ScriptedAssistantGateway implements AssistantGateway {
     this.calls.push(`send:${message}`);
     await this.heldPosts?.promise;
     if (this.nextSendFailure) {
-      const code = this.nextSendFailure;
+      const refusal = this.nextSendFailure;
       this.nextSendFailure = null;
-      return fail({ code, message: 'refusé', status: 409 });
+      return fail(
+        typeof refusal === 'string'
+          ? { code: refusal, message: 'refusé', status: STATUS_OF_CODE[refusal] ?? 409 }
+          : refusal,
+      );
     }
     this.state = processingState(objectiveId, 'saving-message');
     return ok(this.state);
@@ -267,8 +335,37 @@ export class ScriptedAssistantGateway implements AssistantGateway {
   ): Promise<Result<WorkflowState>> {
     this.calls.push(`permission:${granted}:${toolCallId ?? ''}`);
     await this.heldPosts?.promise;
+    if (this.nextPermissionFailure) {
+      const code = this.nextPermissionFailure;
+      this.nextPermissionFailure = null;
+      return fail({ code, message: 'refusé', status: STATUS_OF_CODE[code] ?? 409 });
+    }
     this.state = processingState(objectiveId, granted ? 'writing' : 'reviewing');
     return ok(this.state);
+  }
+
+  followEvents(objectiveId: string, listener: AssistantEventsListener): () => void {
+    const listeners = this.streams.get(objectiveId) ?? new Set();
+    this.streams.set(objectiveId, listeners.add(listener));
+    this.streamsOpened.set(objectiveId, (this.streamsOpened.get(objectiveId) ?? 0) + 1);
+    return () => {
+      listeners.delete(listener);
+    };
+  }
+
+  /** Les flux ouverts sur cet objectif, à cet instant. */
+  openStreams(objectiveId: string): number {
+    return this.streams.get(objectiveId)?.size ?? 0;
+  }
+
+  /** Le serveur annonce un événement à ceux qui suivent cet objectif. */
+  announce(objectiveId: string, event: AssistantEvent): void {
+    for (const listener of [...(this.streams.get(objectiveId) ?? [])]) listener.onEvent(event);
+  }
+
+  /** Le flux de cet objectif s'est coupé, puis rouvert : rien de ce qui a été annoncé entre-temps n'est rejoué. */
+  reopenStreams(objectiveId: string): void {
+    for (const listener of [...(this.streams.get(objectiveId) ?? [])]) listener.onReopen?.();
   }
 }
 

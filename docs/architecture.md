@@ -81,8 +81,8 @@ sous la clé `['objectives', userId]` (chaque clé porte la personne : changer d
 les données d'un autre), et chaque écran en tire sa vue par les règles du domaine
 (`objective-card.ts`, `objective-detail.ts`, `matrix.ts`). Un échec de lecture faute de réseau est
 retenté deux fois ; un refus du serveur ne l'est pas. Les données se relisent au retour au premier plan
-(`followAppFocus`), en tirant l'écran, après un ajout d'Akari et après un effacement refusé : jamais après un
-geste accepté (ADR 0007).
+(`followAppFocus`), en tirant l'écran, après un ajout d'Akari, à la fin d'un tour d'Akari joué ailleurs et après
+un effacement refusé : jamais après un geste accepté (ADR 0007).
 
 Le chargement lui-même (`application/objectives/objectives-loader.ts`) prend place dans la file des
 écritures : il lit la base après les écritures déjà parties, garde les éléments encore optimistes, et
@@ -93,7 +93,10 @@ pas l'un l'autre, et un chargement remplacé par un autre (son `signal` abandonn
 ### Écrire : des gestes optimistes, une file
 
 Les écritures ne passent pas par TanStack Query mais par `ObjectiveCommands`
-(`application/objectives/objective-commands.ts`), reprise des stores du client web :
+(`application/objectives/objective-commands.ts`), reprise des stores du client web. La file ne protège plus la
+base : depuis l'ADR 0011 d'Apex Brain, chaque commande n'écrit qu'un élément et les champs qu'elle change, et deux
+commandes ne s'écrasent plus. Elle garde l'ordre des gestes, l'id définitif de ce qu'un geste crée et le retour en
+arrière :
 
 1. le geste change tout de suite la copie locale (un id temporaire pour ce qu'il crée) ;
 2. il s'écrit dans la `WriteQueue` en commandes nommées de la v2 d'Apex Brain, une par champ changé
@@ -146,13 +149,13 @@ rien.
 
 ### Akari
 
-Il n'y a pas de flux : pendant un tour, `state/akari.ts` interroge l'état du workflow chaque seconde
-(comme le client web), jusqu'au repos ou à une demande d'accord. L'historique et l'état sont deux
-lectures du cache. L'état que rend un envoi ou une réponse à une demande d'accord est le plus récent :
-une lecture partie avant lui est abandonnée, et l'état n'est pas interrogé tant qu'il est en route. Quand
-la personne accepte une étape ou un pas, `AkariWritesWatcher` surveille la fin de l'outil, même si
-l'écran Akari a été quitté (une lecture qui n'aboutit pas pour une raison passagère ne l'arrête pas),
-puis fait relire les objectifs : l'ajout arrive sur l'arête.
+Pendant un tour, `state/akari.ts` interroge l'état du workflow chaque seconde (comme le client web), jusqu'au
+repos ou à une demande d'accord : lui seul dit les étapes du tour, la demande d'accord et les pannes.
+L'historique et l'état sont deux lectures du cache. L'état que rend un envoi ou une réponse à une demande
+d'accord est le plus récent : une lecture partie avant lui est abandonnée, et l'état n'est pas interrogé tant
+qu'il est en route. Quand la personne accepte une étape ou un pas, `AkariWritesWatcher` surveille la fin de
+l'outil, même si l'écran Akari a été quitté (une lecture qui n'aboutit pas pour une raison passagère ne
+l'arrête pas), puis fait relire les objectifs : l'ajout arrive sur l'arête.
 
 Ce que fait Akari vient de `activity`, des codes publics d'Apex Brain qui ne disent rien de la machine du
 workflow : le client ne lit pas `value`. `domain/akari/assistant.ts` a une phrase par code pour la ligne
@@ -160,6 +163,46 @@ d'état (`processingPhrase` : le numéro du tour de boucle, puis « Akari réfl�
 à l'IA dure) et une ligne par code pour le journal du tour (`journalLines`), posé au-dessus de la ligne
 d'état. Le journal vient de `activity.done`, qui garde les étapes trop brèves pour qu'une interrogation
 chaque seconde les voie passer. Un code que ce client ne connaît pas garde une phrase par défaut.
+
+**Le flux de l'assistant** (ADR 0008). Apex Brain annonce la réponse d'Akari sur un flux (SSE,
+`GET /v2/objectives/{id}/assistant/events`, événement `turn.succeeded`). Il complète l'interrogation, il ne la
+remplace pas, et rien ne dépend de lui : ses soucis ne sont jamais signalés.
+
+- `infrastructure/http/event-stream.ts` le lit : React Native n'a pas d'`EventSource`, et le flux demande le
+  jeton en en-tête. La réponse d'un `fetch` se lit au fil de l'eau (`expo/fetch`, `streaming-fetch.ts`) ;
+  `EventStreamParser` découpe le format, `followEventStream` tient la connexion (rouverte après le délai du
+  serveur, puis de plus en plus espacée, 30 s au plus ; morte après une minute sans rien ; arrêtée par un
+  `404`, la fin de la session ou un jeton refusé deux fois de suite). Il ne connaît ni Apex Brain ni la
+  session : `openStream` (`apex-client.ts`) ouvre le flux avec le client, donc avec le jeton et son
+  renouvellement.
+- `AssistantGateway.followEvents` ne rend que les événements que l'application connaît.
+- `state/akari.ts` le suit tant que l'écran est affiché et l'application au premier plan (`useAppActive`). Il
+  garde ce que **cet écran** a suivi depuis son ouverture (le cache garde l'état d'une visite précédente : il
+  sert à l'affichage) : l'état qu'il connaît, et si un tour s'est joué ailleurs.
+- Une réponse annoncée fait relire l'état tout de suite. **Un tour joué ailleurs** (le web, un autre appareil)
+  est rattrapé à sa fin : la conversation et les objectifs sont relus, une fois. L'écran le sait quand il
+  croyait Akari au repos et qu'un tour est en cours ou qu'un message arrive ; quand la réponse annoncée n'était
+  pas attendue (au repos, ou pendant une demande d'accord : l'accord a été donné ailleurs) ; quand une demande
+  n'attend plus de réponse (`NO_PENDING_PERMISSION`) ; quand un message est refusé parce qu'un tour est en cours
+  (`WORKFLOW_BUSY`) ; et quand un tour est déjà en cours à l'ouverture de l'écran (ici, les objectifs ne
+  viennent pas d'être chargés).
+- Après une coupure, l'état est relu : le serveur ne rejoue rien.
+
+**Le quota** (ADR 0008). Le serveur compte les réponses d'Akari par rôle, et ne dit la limite qu'en refusant
+un envoi (`403 AKARI_QUOTA_EXCEEDED` avec son détail, ou `403 FORBIDDEN`). Le client ne compte rien et ne ferme
+rien :
+
+- `domain/akari/quota.ts` lit le détail (`akariQuotaOf`, strict sur la limite, tolérant sur la date) et écrit
+  la réplique (`quotaReply`) : la limite, puis le moment du retour à l'heure de l'appareil. Ce sont les phrases
+  du client web.
+- `sendRefusal` (`domain/akari/conversation.ts`) dit quoi faire d'un envoi refusé : une réplique d'Akari dans
+  le fil pour le quota et le droit, une note avec sa raison pour le reste (un tour en cours, un message trop
+  long, trop de messages).
+- La réplique suit les messages et prend la place de l'invitation (`buildReplies`) ; elle est aussi annoncée
+  aux lecteurs d'écran. Elle s'en va au prochain message accepté, ou quand le quota se relève (un minuteur, et
+  un regard au retour au premier plan).
+- Le message refusé revient dans la zone de réponse (`EComposeur`), qui reste ouverte ; si c'est le message
+  d'une invitation, c'est l'invitation qui revient.
 
 ### Réussites et signalements
 
@@ -185,6 +228,13 @@ et la ferme.
   une minute, et le serveur dit (`401`) quand il ne vaut plus.
 - **Une requête refusée n'est rejouée qu'avec un jeton de sa propre session**, et un renouvellement en
   route ne sert jamais à la session suivante.
+- **Les rôles** (`standard`, `premium`, `admin` ; ADR 0008) viennent avec la personne, à la connexion, au
+  renouvellement et à la vérification du lancement. Ils sont lus de façon tolérante (`parseRoles` : un rôle
+  inconnu est ignoré, une session retenue sans rôles se relit sans). Apex Brain les lit dans le jeton : un rôle
+  donné depuis ne compte qu'au renouvellement. Quand Akari est refusé faute de quota ou de droit,
+  `FreshRolesAssistant` renouvelle donc la session une fois (`SessionManager.renew`, une demande par minute au
+  plus) et renvoie le message si les rôles ont changé. Les réglages montrent le type du compte ; rien d'autre
+  ne dépend des rôles dans le client.
 
 Une session qui se ferme emporte tout ce qui lui appartenait : le cache, la file et les gestes en route,
 la surveillance d'Akari, la note en cours. L'écran de lancement reste tant que la session retenue, le

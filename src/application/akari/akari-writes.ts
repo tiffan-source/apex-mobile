@@ -3,7 +3,7 @@ import { CLIENT_ERRORS, isTransientFailure } from '@/domain/shared/result';
 import type { AssistantGateway } from '../ports/assistant-gateway';
 import { SYSTEM_TIMERS, type Timers } from '../ports/platform';
 
-/** L'intervalle d'interrogation du workflow (le serveur ne pousse rien). */
+/** L'intervalle d'interrogation du workflow : le flux du serveur annonce la réponse d'Akari, pas les étapes d'un tour. */
 export const AKARI_POLL_INTERVAL_MS = 1000;
 
 /** Au-delà, on cesse d'attendre l'outil : le prochain chargement des objectifs montrera l'ajout. */
@@ -15,6 +15,9 @@ const MAX_POLLS = 120;
  * Akari. À l'accord sur un outil d'écriture, le workflow passe à l'exécution de l'outil ; dès qu'il en sort,
  * l'écriture est faite et les objectifs sont rechargés, une fois. Une lecture de l'état qui n'aboutit pas pour
  * une raison passagère (réseau, serveur occupé) ne dit pas que l'outil a fini : on interroge encore.
+ *
+ * Ce qu'Akari a ajouté pendant un tour joué ailleurs (le web, un autre appareil) arrive aussi : l'écran Akari
+ * l'apprend par le flux de l'assistant, ou en relisant l'état (`reloadAfterTurnElsewhere`).
  */
 export class AkariWritesWatcher {
   private readonly watched = new Map<string, unknown>();
@@ -33,6 +36,14 @@ export class AkariWritesWatcher {
   watch(objectiveId: string): void {
     this.stopWatching(objectiveId);
     this.poll(objectiveId, 0);
+  }
+
+  /**
+   * Un tour d'Akari s'est joué, en tout ou en partie, ailleurs que sur cet écran (le web, un autre appareil) : ce
+   * qu'il y a ajouté avec l'accord de la personne n'est pas connu ici. Les objectifs sont rechargés, une fois.
+   */
+  reloadAfterTurnElsewhere(): void {
+    this.deps.onObjectivesChanged();
   }
 
   /** Arrête tout (à la fin d'une session). */

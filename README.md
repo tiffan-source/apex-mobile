@@ -21,11 +21,15 @@ d'**Empreinte**, le design system de la suite.
 | L'arête d'un objectif       | `/objectifs/:id`                                                       | L'arête des étapes, l'étape choisie et ses pas ; ajouter, modifier, cocher.                              |
 | Akari                       | `/objectifs/:id/akari`                                                 | La conversation avec Akari (Markdown), ses propositions d'étapes et de pas, acceptées une à une.         |
 | Feuilles                    | `…/modifier`, `…/nouvelle-etape`, `…/nouveau-pas`, `/pas/:id/modifier` | Modifier l'objectif, ajouter ou modifier une étape, ajouter ou modifier un pas.                          |
-| Réglages                    | `/reglages`                                                            | Le thème (Jour, Nuit, comme l'appareil), la déconnexion.                                                 |
+| Réglages                    | `/reglages`                                                            | La personne et le type de son compte, le thème (Jour, Nuit, comme l'appareil), la déconnexion.           |
 
 Les objectifs, l'arête et la matrice se rechargent en tirant l'écran vers le bas, et d'eux-mêmes au
 retour au premier plan. Les gestes sont optimistes : l'écran change tout de suite, l'enregistrement
 suit ; ce qui n'aboutit pas revient en arrière et une note d'Akari le dit.
+
+Akari répond dans la limite que le compte permet (son rôle : standard, premium, admin) : quand elle est
+atteinte, il le dit dans la conversation, avec le moment où il répondra de nouveau. Sa réponse arrive dès que
+le serveur l'annonce, et un tour joué ailleurs (le web, un autre appareil) arrive sur l'écran ouvert.
 
 ## Prérequis
 
@@ -88,8 +92,8 @@ d'Apex reste l'application Angular : ce dépôt ne livre que iOS et Android.
 | `npm run api:types`                       | Régénère les types du contrat d'Apex Brain depuis `openapi/apex-brain.openapi.json`. |
 
 Les tests d'écran rendent les vraies routes (`src/app`) avec les vrais services, branchés sur un
-Apex Brain en mémoire (`src/testing`) : connexion, objectifs, arête, feuilles, Akari et sa demande
-d'accord, matrice, réglages.
+Apex Brain en mémoire (`src/testing`) : connexion, objectifs, arête, feuilles, Akari (sa demande d'accord,
+son quota, son flux), matrice, réglages.
 
 ## Où vit quoi
 

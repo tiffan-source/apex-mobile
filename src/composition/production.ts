@@ -6,6 +6,7 @@ import { HttpAuthGateway } from '@/infrastructure/apex-brain/http-auth-gateway';
 import { HttpObjectivesGateway } from '@/infrastructure/apex-brain/http-objectives-gateway';
 import { resolveApiUrl } from '@/infrastructure/config/api-url';
 import { createApexClient } from '@/infrastructure/http/apex-client';
+import { streamingFetch } from '@/infrastructure/http/streaming-fetch';
 import { AsyncPreferencesStore } from '@/infrastructure/storage/async-preferences-store';
 import { SecureTokenStore } from '@/infrastructure/storage/secure-token-store';
 import { assembleServices } from './assemble-services';
@@ -21,7 +22,12 @@ export function createProductionServices(queryClient: QueryClient): AppServices 
       announcer: new NativeAnnouncer(),
       gateways: (session) => {
         const client = createApexClient({ baseUrl, tokens: session });
-        return { objectives: new HttpObjectivesGateway(client), assistant: new HttpAssistantGateway(client) };
+        // Le flux d'Akari : la même session, par un `fetch` qui lit la réponse au fil de l'eau.
+        const streams = createApexClient({ baseUrl, tokens: session, fetch: streamingFetch });
+        return {
+          objectives: new HttpObjectivesGateway(client),
+          assistant: new HttpAssistantGateway(client, { client: streams }),
+        };
       },
     },
     queryClient,
