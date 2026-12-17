@@ -117,6 +117,21 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
+/**
+ * Le détail d'une erreur : les champs refusés (`VALIDATION_ERROR`, une liste), ou un objet propre au code
+ * (`AKARI_QUOTA_EXCEEDED`), gardé tel quel pour que le domaine le lise. Rien d'autre n'est gardé.
+ */
+function detailsOf(details: unknown): Failure['details'] {
+  if (Array.isArray(details)) {
+    const issues = (details as unknown[]).filter(
+      (detail): detail is FieldIssue =>
+        isRecord(detail) && typeof detail['path'] === 'string' && typeof detail['message'] === 'string',
+    );
+    return issues.length > 0 ? issues : undefined;
+  }
+  return isRecord(details) ? details : undefined;
+}
+
 /** Le `Failure` d'une réponse en erreur : `{ error: { code, message, details? } }`, ou un code de repli. */
 export function failureOf(status: number, body: unknown): Failure {
   const error = isRecord(body) && isRecord(body['error']) ? body['error'] : null;
@@ -127,13 +142,8 @@ export function failureOf(status: number, body: unknown): Failure {
         ? UNKNOWN_ERROR
         : CLIENT_ERRORS.unreadable;
   const message = typeof error?.['message'] === 'string' ? error['message'] : `HTTP ${status}`;
-  const details = Array.isArray(error?.['details'])
-    ? (error['details'] as unknown[]).filter(
-        (detail): detail is FieldIssue =>
-          isRecord(detail) && typeof detail['path'] === 'string' && typeof detail['message'] === 'string',
-      )
-    : undefined;
-  return { code, message, status, ...(details && details.length > 0 ? { details } : {}) };
+  const details = detailsOf(error?.['details']);
+  return { code, message, status, ...(details ? { details } : {}) };
 }
 
 function failureOfException(cause: unknown): Failure {

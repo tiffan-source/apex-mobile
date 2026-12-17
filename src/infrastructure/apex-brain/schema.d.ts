@@ -20,22 +20,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/auth/register": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["AuthController_register_v1"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v2/auth/register": {
         parameters: {
             query?: never;
@@ -46,22 +30,6 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["AuthController_register_v2"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/auth/login": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["AuthController_login_v1"];
         delete?: never;
         options?: never;
         head?: never;
@@ -84,22 +52,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/auth/refresh": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["AuthController_refresh_v1"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v2/auth/refresh": {
         parameters: {
             query?: never;
@@ -116,22 +68,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/auth/logout": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["AuthController_logout_v1"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v2/auth/logout": {
         parameters: {
             query?: never;
@@ -142,22 +78,6 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["AuthController_logout_v2"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/auth/me": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["AuthController_me_v1"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -458,174 +378,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/objectives": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * @deprecated
-         * @description v1 gelée : utiliser la v2.
-         */
-        get: operations["ObjectivesController_list_v1"];
-        put?: never;
-        /**
-         * @deprecated
-         * @description v1 gelée : utiliser la v2.
-         */
-        post: operations["ObjectivesController_create_v1"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/objectives/{objectiveId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /**
-         * @deprecated
-         * @description v1 gelée : utiliser la v2.
-         */
-        delete: operations["ObjectivesController_remove_v1"];
-        options?: never;
-        head?: never;
-        /**
-         * @deprecated
-         * @description v1 gelée : utiliser la v2.
-         */
-        patch: operations["ObjectivesController_edit_v1"];
-        trace?: never;
-    };
-    "/v1/objectives/{objectiveId}/sub-objectives": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * @deprecated
-         * @description v1 gelée : utiliser la v2.
-         */
-        post: operations["ObjectivesController_addSubObjectiveTo_v1"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/objectives/{objectiveId}/tasks": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * @deprecated
-         * @description v1 gelée : utiliser la v2.
-         */
-        post: operations["ObjectivesController_addTask_v1"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/tasks/today-focus": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * @deprecated
-         * @description v1 gelée : utiliser la v2.
-         */
-        get: operations["TasksController_todayFocus_v1"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/tasks/{taskId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /**
-         * @deprecated
-         * @description v1 gelée : utiliser la v2.
-         */
-        delete: operations["TasksController_remove_v1"];
-        options?: never;
-        head?: never;
-        /**
-         * @deprecated
-         * @description v1 gelée : utiliser la v2.
-         */
-        patch: operations["TasksController_edit_v1"];
-        trace?: never;
-    };
-    "/v1/tasks/{taskId}/done": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * @deprecated
-         * @description v1 gelée : utiliser la v2.
-         */
-        put: operations["TasksController_setDone_v1"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/objectives/{objectiveId}/conversation": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["ConversationController_read_v1"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v2/objectives/{objectiveId}/conversation": {
         parameters: {
             query?: never;
@@ -634,22 +386,6 @@ export interface paths {
             cookie?: never;
         };
         get: operations["ConversationController_read_v2"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/objectives/{objectiveId}/assistant": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["AssistantController_state_v1"];
         put?: never;
         post?: never;
         delete?: never;
@@ -674,16 +410,16 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/objectives/{objectiveId}/assistant/messages": {
+    "/v2/objectives/{objectiveId}/assistant/events": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        get: operations["AssistantController_events_v2"];
         put?: never;
-        post: operations["AssistantController_sendMessage_v1"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -700,22 +436,6 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["AssistantController_sendMessage_v2"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/objectives/{objectiveId}/assistant/permission": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["AssistantController_respondToPermission_v1"];
         delete?: never;
         options?: never;
         head?: never;
@@ -792,82 +512,6 @@ export interface operations {
             };
         };
     };
-    AuthController_register_v1: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    /** Format: email */
-                    email: string;
-                    password: string;
-                };
-            };
-        };
-        responses: {
-            /** @description Compte créé */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        user: {
-                            id: string;
-                            name: string;
-                            email: string;
-                        };
-                        session: {
-                            accessToken: string;
-                            refreshToken: string;
-                            /** Format: date-time */
-                            expiresAt: string;
-                        } | null;
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR, WEAK_PASSWORD, INVALID_EMAIL */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        error: {
-                            code: string;
-                            message: string;
-                            details?: {
-                                path: string;
-                                message: string;
-                            }[];
-                        };
-                    };
-                };
-            };
-            /** @description USER_ALREADY_EXIST */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        error: {
-                            code: string;
-                            message: string;
-                            details?: {
-                                path: string;
-                                message: string;
-                            }[];
-                        };
-                    };
-                };
-            };
-        };
-    };
     AuthController_register_v2: {
         parameters: {
             query?: never;
@@ -896,6 +540,8 @@ export interface operations {
                             id: string;
                             name: string;
                             email: string;
+                            /** @description Au moins `standard` pour tout compte ; vide si on lui a retiré ses rôles (accès à rien). */
+                            roles: ("standard" | "premium" | "admin")[];
                         };
                         session: {
                             accessToken: string;
@@ -926,82 +572,6 @@ export interface operations {
             };
             /** @description USER_ALREADY_EXIST */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        error: {
-                            code: string;
-                            message: string;
-                            details?: {
-                                path: string;
-                                message: string;
-                            }[];
-                        };
-                    };
-                };
-            };
-        };
-    };
-    AuthController_login_v1: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    /** Format: email */
-                    email: string;
-                    password: string;
-                };
-            };
-        };
-        responses: {
-            /** @description Session ouverte */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        user: {
-                            id: string;
-                            name: string;
-                            email: string;
-                        };
-                        session: {
-                            accessToken: string;
-                            refreshToken: string;
-                            /** Format: date-time */
-                            expiresAt: string;
-                        };
-                    };
-                };
-            };
-            /** @description INVALID_CREDENTIALS */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        error: {
-                            code: string;
-                            message: string;
-                            details?: {
-                                path: string;
-                                message: string;
-                            }[];
-                        };
-                    };
-                };
-            };
-            /** @description EMAIL_NOT_CONFIRMED */
-            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1048,6 +618,8 @@ export interface operations {
                             id: string;
                             name: string;
                             email: string;
+                            /** @description Au moins `standard` pour tout compte ; vide si on lui a retiré ses rôles (accès à rien). */
+                            roles: ("standard" | "premium" | "admin")[];
                         };
                         session: {
                             accessToken: string;
@@ -1096,62 +668,6 @@ export interface operations {
             };
         };
     };
-    AuthController_refresh_v1: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    refreshToken: string;
-                };
-            };
-        };
-        responses: {
-            /** @description Nouvelle session */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        user: {
-                            id: string;
-                            name: string;
-                            email: string;
-                        };
-                        session: {
-                            accessToken: string;
-                            refreshToken: string;
-                            /** Format: date-time */
-                            expiresAt: string;
-                        };
-                    };
-                };
-            };
-            /** @description INVALID_SESSION */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        error: {
-                            code: string;
-                            message: string;
-                            details?: {
-                                path: string;
-                                message: string;
-                            }[];
-                        };
-                    };
-                };
-            };
-        };
-    };
     AuthController_refresh_v2: {
         parameters: {
             query?: never;
@@ -1178,6 +694,8 @@ export interface operations {
                             id: string;
                             name: string;
                             email: string;
+                            /** @description Au moins `standard` pour tout compte ; vide si on lui a retiré ses rôles (accès à rien). */
+                            roles: ("standard" | "premium" | "admin")[];
                         };
                         session: {
                             accessToken: string;
@@ -1208,24 +726,6 @@ export interface operations {
             };
         };
     };
-    AuthController_logout_v1: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Session fermée */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
     AuthController_logout_v2: {
         parameters: {
             query?: never;
@@ -1241,48 +741,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
-            };
-        };
-    };
-    AuthController_me_v1: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description La personne connectée */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        id: string;
-                        name: string;
-                        email: string;
-                    };
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        error: {
-                            code: string;
-                            message: string;
-                            details?: {
-                                path: string;
-                                message: string;
-                            }[];
-                        };
-                    };
-                };
             };
         };
     };
@@ -1305,6 +763,8 @@ export interface operations {
                         id: string;
                         name: string;
                         email: string;
+                        /** @description Au moins `standard` pour tout compte ; vide si on lui a retiré ses rôles (accès à rien). */
+                        roles: ("standard" | "premium" | "admin")[];
                     };
                 };
             };
@@ -2166,507 +1626,6 @@ export interface operations {
             };
         };
     };
-    ObjectivesController_list_v1: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        objectives: {
-                            id: string;
-                            title: string;
-                            description: string;
-                            why: string;
-                            /** Format: date-time */
-                            dueDate: string | null;
-                            parentObjective: string | null;
-                            done: boolean;
-                        }[];
-                        tasks: {
-                            id: string;
-                            title: string;
-                            importance: number;
-                            urgency: number;
-                            done: boolean;
-                            objectiveId: string;
-                        }[];
-                    };
-                };
-            };
-        };
-    };
-    ObjectivesController_create_v1: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    title: string;
-                    description?: string;
-                    why?: string;
-                    dueDate?: string;
-                };
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        id: string;
-                        title: string;
-                        description?: string;
-                        why?: string;
-                        /** Format: date-time */
-                        dueDate?: string;
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        error: {
-                            code: string;
-                            message: string;
-                            details?: {
-                                path: string;
-                                message: string;
-                            }[];
-                        };
-                    };
-                };
-            };
-        };
-    };
-    ObjectivesController_remove_v1: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                objectiveId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Supprimé, avec tout ce qui en dépend */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description OBJECTIVE_NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        error: {
-                            code: string;
-                            message: string;
-                            details?: {
-                                path: string;
-                                message: string;
-                            }[];
-                        };
-                    };
-                };
-            };
-        };
-    };
-    ObjectivesController_edit_v1: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                objectiveId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    title: string;
-                    description?: string;
-                    why?: string;
-                    dueDate?: (string) | null;
-                };
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        id: string;
-                        title: string;
-                        description?: string;
-                        why?: string;
-                        /** Format: date-time */
-                        dueDate?: string;
-                    };
-                };
-            };
-            /** @description OBJECTIVE_NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        error: {
-                            code: string;
-                            message: string;
-                            details?: {
-                                path: string;
-                                message: string;
-                            }[];
-                        };
-                    };
-                };
-            };
-        };
-    };
-    ObjectivesController_addSubObjectiveTo_v1: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                objectiveId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    title: string;
-                };
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        id: string;
-                        title: string;
-                    };
-                };
-            };
-            /** @description OBJECTIVE_NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        error: {
-                            code: string;
-                            message: string;
-                            details?: {
-                                path: string;
-                                message: string;
-                            }[];
-                        };
-                    };
-                };
-            };
-        };
-    };
-    ObjectivesController_addTask_v1: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                objectiveId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    title: string;
-                    importance: number;
-                    urgency: number;
-                };
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        id: string;
-                        title: string;
-                        importance: number;
-                        urgency: number;
-                    };
-                };
-            };
-            /** @description OBJECTIVE_NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        error: {
-                            code: string;
-                            message: string;
-                            details?: {
-                                path: string;
-                                message: string;
-                            }[];
-                        };
-                    };
-                };
-            };
-        };
-    };
-    TasksController_todayFocus_v1: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        id: string;
-                        title: string;
-                        objectiveId: string;
-                        important: number;
-                        urgent: number;
-                        /** Format: date-time */
-                        dueDate?: string;
-                        done: boolean;
-                    }[];
-                };
-            };
-        };
-    };
-    TasksController_remove_v1: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                taskId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Pas supprimé */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description TASK_NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        error: {
-                            code: string;
-                            message: string;
-                            details?: {
-                                path: string;
-                                message: string;
-                            }[];
-                        };
-                    };
-                };
-            };
-        };
-    };
-    TasksController_edit_v1: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                taskId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    title: string;
-                    objectiveId: string;
-                    importance: number;
-                    urgency: number;
-                };
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        id: string;
-                        title: string;
-                        importance: number;
-                        urgency: number;
-                        objectiveId: string;
-                    };
-                };
-            };
-            /** @description TASK_NOT_FOUND, OBJECTIVE_NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        error: {
-                            code: string;
-                            message: string;
-                            details?: {
-                                path: string;
-                                message: string;
-                            }[];
-                        };
-                    };
-                };
-            };
-        };
-    };
-    TasksController_setDone_v1: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                taskId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    done: boolean;
-                };
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        id: string;
-                        title: string;
-                        done: boolean;
-                    };
-                };
-            };
-            /** @description TASK_NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        error: {
-                            code: string;
-                            message: string;
-                            details?: {
-                                path: string;
-                                message: string;
-                            }[];
-                        };
-                    };
-                };
-            };
-        };
-    };
-    ConversationController_read_v1: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                objectiveId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        id: string;
-                        messages: {
-                            id: string;
-                            sender: string;
-                            content: string;
-                            /** Format: date-time */
-                            createdAt: string;
-                        }[];
-                    };
-                };
-            };
-            /** @description CONVERSATION_NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        error: {
-                            code: string;
-                            message: string;
-                            details?: {
-                                path: string;
-                                message: string;
-                            }[];
-                        };
-                    };
-                };
-            };
-        };
-    };
     ConversationController_read_v2: {
         parameters: {
             query?: never;
@@ -2692,76 +1651,6 @@ export interface operations {
                             /** Format: date-time */
                             createdAt: string;
                         }[];
-                    };
-                };
-            };
-            /** @description CONVERSATION_NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        error: {
-                            code: string;
-                            message: string;
-                            details?: {
-                                path: string;
-                                message: string;
-                            }[];
-                        };
-                    };
-                };
-            };
-        };
-    };
-    AssistantController_state_v1: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                objectiveId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        objectiveId: string;
-                        value: string | {
-                            [key: string]: unknown;
-                        };
-                        /** @enum {string} */
-                        status: "ready" | "processing" | "awaiting-permission";
-                        activity: {
-                            /** @enum {string} */
-                            step: "saving-message" | "thinking" | "checking-permission" | "awaiting-permission" | "reading" | "writing" | "reviewing" | "saving-reply";
-                            elapsedMs: number;
-                            round: number;
-                            done: ("saving-message" | "thinking" | "checking-permission" | "awaiting-permission" | "reading" | "writing" | "reviewing" | "saving-reply")[];
-                        } | null;
-                        pendingToolCall: {
-                            id: string;
-                            name: string;
-                            arguments: unknown;
-                        } | null;
-                        lastRegisteredMessage: {
-                            id: string;
-                            content: string;
-                            sender: string;
-                            /** Format: date-time */
-                            createdAt: string;
-                        } | null;
-                        lastError: {
-                            code: string;
-                            step: string;
-                            at: string;
-                        } | null;
                     };
                 };
             };
@@ -2855,7 +1744,7 @@ export interface operations {
             };
         };
     };
-    AssistantController_sendMessage_v1: {
+    AssistantController_events_v2: {
         parameters: {
             query?: never;
             header?: never;
@@ -2864,52 +1753,14 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": {
-                    message: string;
-                };
-            };
-        };
+        requestBody?: never;
         responses: {
-            202: {
+            /** @description Flux `text/event-stream` : `turn.succeeded` (données : `{ replyMessageId }`), et un commentaire `ping` régulier */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": {
-                        objectiveId: string;
-                        value: string | {
-                            [key: string]: unknown;
-                        };
-                        /** @enum {string} */
-                        status: "ready" | "processing" | "awaiting-permission";
-                        activity: {
-                            /** @enum {string} */
-                            step: "saving-message" | "thinking" | "checking-permission" | "awaiting-permission" | "reading" | "writing" | "reviewing" | "saving-reply";
-                            elapsedMs: number;
-                            round: number;
-                            done: ("saving-message" | "thinking" | "checking-permission" | "awaiting-permission" | "reading" | "writing" | "reviewing" | "saving-reply")[];
-                        } | null;
-                        pendingToolCall: {
-                            id: string;
-                            name: string;
-                            arguments: unknown;
-                        } | null;
-                        lastRegisteredMessage: {
-                            id: string;
-                            content: string;
-                            sender: string;
-                            /** Format: date-time */
-                            createdAt: string;
-                        } | null;
-                        lastError: {
-                            code: string;
-                            step: string;
-                            at: string;
-                        } | null;
-                    };
-                };
+                content?: never;
             };
             /** @description CONVERSATION_NOT_FOUND */
             404: {
@@ -2917,25 +1768,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        error: {
-                            code: string;
-                            message: string;
-                            details?: {
-                                path: string;
-                                message: string;
-                            }[];
-                        };
-                    };
-                };
-            };
-            /** @description WORKFLOW_BUSY */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
+                    "text/event-stream": {
                         error: {
                             code: string;
                             message: string;
@@ -3005,6 +1838,38 @@ export interface operations {
                     };
                 };
             };
+            /** @description FORBIDDEN (aucun rôle ouvrant la route, ou aucune règle Akari pour ses rôles), AKARI_QUOTA_EXCEEDED (quota épuisé : `details` = `{ limit, used, window, resetsAt }`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: {
+                            /** @enum {string} */
+                            code: "AKARI_QUOTA_EXCEEDED";
+                            message: string;
+                            details: {
+                                limit: number;
+                                used: number;
+                                /** @enum {string} */
+                                window: "total" | "day" | "month";
+                                /** Format: date-time */
+                                resetsAt: string | null;
+                            };
+                        };
+                    } | {
+                        error: {
+                            code: string;
+                            message: string;
+                            details?: {
+                                path: string;
+                                message: string;
+                            }[];
+                        };
+                    };
+                };
+            };
             /** @description CONVERSATION_NOT_FOUND */
             404: {
                 headers: {
@@ -3024,83 +1889,6 @@ export interface operations {
                 };
             };
             /** @description WORKFLOW_BUSY */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        error: {
-                            code: string;
-                            message: string;
-                            details?: {
-                                path: string;
-                                message: string;
-                            }[];
-                        };
-                    };
-                };
-            };
-        };
-    };
-    AssistantController_respondToPermission_v1: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                objectiveId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    granted: boolean;
-                    toolCallId?: string;
-                };
-            };
-        };
-        responses: {
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        objectiveId: string;
-                        value: string | {
-                            [key: string]: unknown;
-                        };
-                        /** @enum {string} */
-                        status: "ready" | "processing" | "awaiting-permission";
-                        activity: {
-                            /** @enum {string} */
-                            step: "saving-message" | "thinking" | "checking-permission" | "awaiting-permission" | "reading" | "writing" | "reviewing" | "saving-reply";
-                            elapsedMs: number;
-                            round: number;
-                            done: ("saving-message" | "thinking" | "checking-permission" | "awaiting-permission" | "reading" | "writing" | "reviewing" | "saving-reply")[];
-                        } | null;
-                        pendingToolCall: {
-                            id: string;
-                            name: string;
-                            arguments: unknown;
-                        } | null;
-                        lastRegisteredMessage: {
-                            id: string;
-                            content: string;
-                            sender: string;
-                            /** Format: date-time */
-                            createdAt: string;
-                        } | null;
-                        lastError: {
-                            code: string;
-                            step: string;
-                            at: string;
-                        } | null;
-                    };
-                };
-            };
-            /** @description NO_PENDING_PERMISSION */
             409: {
                 headers: {
                     [name: string]: unknown;

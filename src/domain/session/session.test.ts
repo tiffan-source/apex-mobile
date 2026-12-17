@@ -53,6 +53,14 @@ describe('les réponses du serveur', () => {
     );
   });
 
+  it('un détail qui ne liste pas de champs ne désigne aucun champ', () => {
+    const refused = { code: 'VALIDATION_ERROR', message: 'technique', details: { email: 'Invalid email' } };
+    expect(authReport(refused, 'sign-in')).toEqual({
+      field: null,
+      text: AUTH_SERVER_MESSAGES.signInFallback,
+    });
+  });
+
   it('jamais le message technique : un code inconnu donne la phrase de repli', () => {
     expect(authReport(failure('UNKNOWN_ERROR'), 'sign-in').text).toBe(AUTH_SERVER_MESSAGES.signInFallback);
     expect(authReport(failure('UNKNOWN_ERROR'), 'create-account').text).toBe(
