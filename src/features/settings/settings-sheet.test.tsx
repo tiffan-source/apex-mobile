@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from 'expo-router/testing-library';
+import { act, fireEvent, screen, waitFor } from 'expo-router/testing-library';
 import { ALICE } from '@/testing/fakes';
 import { createTestApp, renderApp } from '@/testing/test-app';
 
@@ -11,6 +11,39 @@ describe('Les réglages', () => {
     expect(await screen.findByRole('radio', { name: 'Thème Nuit' })).toBeChecked();
     await waitFor(() => expect(app.preferences.theme).toBe('nuit'));
     expect(app.announcer.said.map((item) => item.text)).toContain('Thème Nuit choisi.');
+  });
+
+  it('dit le type de compte, et le met à jour quand la session se renouvelle', async () => {
+    const app = createTestApp();
+    await renderApp(app, '/reglages');
+    expect(await screen.findByText(ALICE.name)).toBeOnTheScreen();
+    expect(screen.getByText('Compte standard')).toBeOnTheScreen();
+
+    // Le compte passe premium : Apex Brain lit les rôles dans le jeton, ils arrivent au renouvellement.
+    app.auth.setRoles(ALICE.id, ['standard', 'premium']);
+    await act(async () => {
+      await app.services.session.renew();
+    });
+
+    expect(await screen.findByText('Compte premium')).toBeOnTheScreen();
+    expect(screen.queryByText('Compte standard')).not.toBeOnTheScreen();
+  });
+
+  it('nomme le compte par son rôle le plus élevé', async () => {
+    const app = createTestApp();
+    const person = { ...ALICE, roles: ['standard', 'admin'] as const };
+    app.tokens.stored = { session: app.auth.issue(undefined, person), user: person };
+    await renderApp(app, '/reglages');
+    expect(await screen.findByText('Compte admin')).toBeOnTheScreen();
+  });
+
+  it('ne dit rien d’un compte sans rôle', async () => {
+    const app = createTestApp();
+    const person = { ...ALICE, roles: [] };
+    app.tokens.stored = { session: app.auth.issue(undefined, person), user: person };
+    await renderApp(app, '/reglages');
+    expect(await screen.findByText(ALICE.name)).toBeOnTheScreen();
+    expect(screen.queryByTestId('type-de-compte')).not.toBeOnTheScreen();
   });
 
   it("ferme la session sur l'appareil et chez Apex Brain", async () => {

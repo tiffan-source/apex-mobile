@@ -1,4 +1,5 @@
 import type { AccessTokenProvider } from '@/application/ports/auth-gateway';
+import { akariQuotaOf } from '@/domain/akari/quota';
 import { HttpAssistantGateway } from '../apex-brain/http-assistant-gateway';
 import { HttpAuthGateway } from '../apex-brain/http-auth-gateway';
 import { HttpObjectivesGateway } from '../apex-brain/http-objectives-gateway';
@@ -143,6 +144,26 @@ describe('le client d’Apex Brain', () => {
     });
     expect(failureOf(502, 'Bad gateway').code).toBe('UNKNOWN_ERROR');
     expect(failureOf(418, null).code).toBe('UNREADABLE_RESPONSE');
+  });
+
+  it('garde le détail d’un refus quand c’est un objet, et rien d’autre', () => {
+    const details = { limit: 3, used: 3, window: 'total', resetsAt: null };
+    expect(
+      failureOf(403, { error: { code: 'AKARI_QUOTA_EXCEEDED', message: 'Quota exceeded', details } }),
+    ).toEqual({ code: 'AKARI_QUOTA_EXCEEDED', message: 'Quota exceeded', status: 403, details });
+    // Ni un texte, ni une liste sans champ lisible ne passent pour un détail.
+    expect(failureOf(403, { error: { code: 'FORBIDDEN', message: 'No', details: 'nope' } })).toEqual({
+      code: 'FORBIDDEN',
+      message: 'No',
+      status: 403,
+    });
+    expect(
+      failureOf(400, { error: { code: 'VALIDATION_ERROR', message: 'Invalid', details: [42] } }),
+    ).toEqual({
+      code: 'VALIDATION_ERROR',
+      message: 'Invalid',
+      status: 400,
+    });
   });
 });
 
@@ -293,19 +314,74 @@ describe('les passerelles', () => {
     });
   });
 
+  it('rend le quota d’Akari épuisé avec son détail, que le domaine sait lire', async () => {
+    const { received, transport } = server(() =>
+      json(403, {
+        error: {
+          code: 'AKARI_QUOTA_EXCEEDED',
+          message: 'Akari message quota exceeded (10/10, window month)',
+          details: { limit: 10, used: 10, window: 'month', resetsAt: '2027-01-01T00:00:00.000Z' },
+        },
+      }),
+    );
+    const gateway = new HttpAssistantGateway(
+      createApexClient({ baseUrl: BASE, tokens: new FakeTokens(), fetch: transport }),
+    );
+    const result = await gateway.sendMessage('o', 'Encore une question');
+    expect(received[0]).toMatchObject({
+      method: 'POST',
+      url: '/v2/objectives/o/assistant/messages',
+      body: { message: 'Encore une question' },
+    });
+    expect(!result.success && akariQuotaOf(result.error)).toEqual({
+      limit: 10,
+      used: 10,
+      window: 'month',
+      resetsAt: new Date('2027-01-01T00:00:00.000Z'),
+    });
+  });
+
   it('se connecte sans jeton, et passe le jeton à la main pour « me » et la déconnexion', async () => {
     const { received, transport } = server((request) =>
       request.url.endsWith('/logout')
         ? new Response(null, { status: 204 })
-        : json(200, { id: 'u', name: 'Alice', email: 'alice@apex.test' }),
+        : json(200, { id: 'u', name: 'Alice', email: 'alice@apex.test', roles: ['standard'] }),
     );
     const gateway = new HttpAuthGateway(createApexClient({ baseUrl: BASE, fetch: transport }));
     expect(await gateway.me('jeton-x')).toEqual({
       success: true,
-      data: { id: 'u', name: 'Alice', email: 'alice@apex.test' },
+      data: { id: 'u', name: 'Alice', email: 'alice@apex.test', roles: ['standard'] },
     });
     expect(await gateway.logout('jeton-x')).toEqual({ success: true, data: undefined });
     expect(received.map((item) => item.authorization)).toEqual(['Bearer jeton-x', 'Bearer jeton-x']);
+  });
+
+  it('lit les rôles de la personne à la connexion, à l’inscription et au renouvellement', async () => {
+    const session = { accessToken: 'a', refreshToken: 'r', expiresAt: '2026-12-17T10:00:00.000Z' };
+    const person = (roles: unknown) => ({ id: 'u', name: 'Alice', email: 'alice@apex.test', roles });
+    const { received, transport } = server((request) => {
+      if (request.url.endsWith('/login')) return json(200, { user: person(['standard']), session });
+      if (request.url.endsWith('/register')) return json(201, { user: person(['standard']), session: null });
+      // Un rôle que ce client ne connaît pas encore, et un rôle en double : le premier est ignoré.
+      return json(200, { user: person(['premium', 'beta', 'standard', 'premium']), session });
+    });
+    const gateway = new HttpAuthGateway(createApexClient({ baseUrl: BASE, fetch: transport }));
+    const credentials = { email: 'alice@apex.test', password: 'secret1' };
+
+    const signedIn = await gateway.login(credentials);
+    expect(signedIn.success && signedIn.data.user.roles).toEqual(['standard']);
+    const registered = await gateway.register(credentials);
+    expect(registered.success && registered.data).toEqual({
+      user: { id: 'u', name: 'Alice', email: 'alice@apex.test', roles: ['standard'] },
+      session: null,
+    });
+    const renewed = await gateway.refresh('r');
+    expect(renewed.success && renewed.data.user.roles).toEqual(['standard', 'premium']);
+    expect(received.map(({ method, url }) => `${method} ${url}`)).toEqual([
+      'POST /v2/auth/login',
+      'POST /v2/auth/register',
+      'POST /v2/auth/refresh',
+    ]);
   });
 });
 
@@ -327,11 +403,24 @@ describe('la configuration', () => {
   it('relit la session du coffre, ou repart sans', () => {
     const stored = {
       session: { accessToken: 'a', refreshToken: 'r', expiresAt: '2026-10-25T21:00:00.000Z' },
-      user: { id: 'u', name: 'Alice', email: 'alice@apex.test' },
+      user: { id: 'u', name: 'Alice', email: 'alice@apex.test', roles: ['standard', 'premium'] },
     };
     expect(parseStoredSession(JSON.stringify(stored))).toEqual(stored);
     expect(parseStoredSession('{"session":{}}')).toBeNull();
     expect(parseStoredSession('pas du json')).toBeNull();
     expect(parseStoredSession(null)).toBeNull();
+  });
+
+  it('relit sans rôle une session retenue avant les rôles, et ignore un rôle inconnu', () => {
+    const session = { accessToken: 'a', refreshToken: 'r', expiresAt: '2026-10-25T21:00:00.000Z' };
+    const person = { id: 'u', name: 'Alice', email: 'alice@apex.test' };
+    expect(parseStoredSession(JSON.stringify({ session, user: person }))?.user).toEqual({
+      ...person,
+      roles: [],
+    });
+    expect(
+      parseStoredSession(JSON.stringify({ session, user: { ...person, roles: ['beta', 'admin'] } }))?.user
+        .roles,
+    ).toEqual(['admin']);
   });
 });

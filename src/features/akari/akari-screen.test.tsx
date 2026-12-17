@@ -1,7 +1,9 @@
 import { focusManager } from '@tanstack/react-query';
 import { act, fireEvent, screen, waitFor } from 'expo-router/testing-library';
-import { awaitingPermission, processingState, readyState } from '@/testing/fakes';
+import { AppState, type AppStateStatus } from 'react-native';
+import { ALICE, awaitingPermission, processingState, quotaExceeded, readyState } from '@/testing/fakes';
 import { createTestApp, renderApp, type TestApp } from '@/testing/test-app';
+import { quotaReply } from '@/domain/akari/quota';
 import { typeset } from '@/domain/shared/typography';
 
 /*
@@ -11,6 +13,19 @@ import { typeset } from '@/domain/shared/typography';
 function piano(app: TestApp) {
   app.objectives.seedObjective({ id: 'o1', title: 'Apprendre le piano' });
 }
+
+/** L'application passe au premier plan, ou le quitte. */
+async function appBecomes(status: AppStateStatus) {
+  const listeners = (AppState.addEventListener as jest.Mock).mock.calls
+    .filter(([type]) => type === 'change')
+    .map(([, listener]) => listener as (next: AppStateStatus) => void);
+  await act(async () => {
+    listeners.forEach((listener) => listener(status));
+  });
+}
+
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
 
 describe('Akari', () => {
   it("invite à proposer des étapes, demande l'accord, et l'étape rejoint l'arête", async () => {
@@ -177,6 +192,241 @@ describe('Akari', () => {
     await waitFor(() => expect(screen.queryByText('Akari note ton message…')).not.toBeOnTheScreen());
     expect(screen.getByTestId('composeur-envoyer')).toBeEnabled();
     await act(() => app.assistant.releaseStates());
+  });
+
+  it('dit la limite dans le fil quand le quota est épuisé, sans perdre le message', async () => {
+    const app = createTestApp();
+    piano(app);
+    await renderApp(app, '/objectifs/o1/akari');
+    await fireEvent.changeText(await screen.findByLabelText('Réponds à Akari'), 'Une quatrième question');
+    app.assistant.nextSendFailure = quotaExceeded({ limit: 3, window: 'total' });
+
+    await fireEvent.press(screen.getByTestId('composeur-envoyer'));
+
+    // Akari le dit lui-même, dans le fil et aux lecteurs d'écran : ni panne de connexion, ni note en haut de l'écran.
+    const phrase = 'Ton compte me permet 3 réponses, et je te les ai données.';
+    expect(await screen.findByText(phrase)).toBeOnTheScreen();
+    expect(app.announcer.said).toContainEqual({ text: phrase, politeness: 'polite' });
+    expect(screen.queryByRole('button', { name: 'Compris' })).not.toBeOnTheScreen();
+    // Le message revient dans la zone de réponse, qui reste ouverte : le serveur est seul juge.
+    expect(screen.getByDisplayValue('Une quatrième question')).toBeOnTheScreen();
+    await waitFor(() => expect(screen.getByTestId('composeur-envoyer')).toBeEnabled());
+
+    // La règle a changé depuis : l'envoi suivant est accepté, et la réplique s'efface.
+    await fireEvent.press(screen.getByTestId('composeur-envoyer'));
+    expect(await screen.findByText('Akari note ton message…')).toBeOnTheScreen();
+    await waitFor(() => expect(screen.queryByText(phrase)).not.toBeOnTheScreen());
+    expect(app.assistant.calls.filter((call) => call === 'send:Une quatrième question')).toHaveLength(2);
+  });
+
+  it('garde la réplique sur le quota tant qu’aucun message n’est accepté', async () => {
+    const app = createTestApp();
+    piano(app);
+    await renderApp(app, '/objectifs/o1/akari');
+    await fireEvent.changeText(await screen.findByLabelText('Réponds à Akari'), 'Une quatrième question');
+    app.assistant.nextSendFailure = quotaExceeded({ limit: 3, window: 'total' });
+    await fireEvent.press(screen.getByTestId('composeur-envoyer'));
+    const phrase = 'Ton compte me permet 3 réponses, et je te les ai données.';
+    expect(await screen.findByText(phrase)).toBeOnTheScreen();
+    await waitFor(() => expect(screen.getByTestId('composeur-envoyer')).toBeEnabled());
+
+    // Le message repart : la réplique reste pendant qu'il part, le serveur n'a encore rien dit.
+    app.assistant.holdPosts();
+    app.assistant.nextSendFailure = 'TOO_MANY_REQUESTS';
+    await fireEvent.press(screen.getByTestId('composeur-envoyer'));
+    expect(await screen.findByText('Akari note ton message…')).toBeOnTheScreen();
+    expect(screen.getByText(phrase)).toBeOnTheScreen();
+
+    // Refusé pour une autre raison : la note le dit, et ce qu'Akari disait du compte vaut toujours.
+    await act(() => app.assistant.releasePosts());
+    expect(
+      await screen.findByText('Beaucoup de messages à la suite. Attends une minute, puis réessaie.'),
+    ).toBeOnTheScreen();
+    expect(screen.getByText(phrase)).toBeOnTheScreen();
+    expect(screen.getByDisplayValue('Une quatrième question')).toBeOnTheScreen();
+  });
+
+  it('un compte passé premium n’a ni à se reconnecter, ni à renvoyer son message', async () => {
+    const app = createTestApp();
+    piano(app);
+    await renderApp(app, '/objectifs/o1/akari');
+    await fireEvent.changeText(await screen.findByLabelText('Réponds à Akari'), 'Une quatrième question');
+    // Le quota du compte standard est épuisé ; depuis, le compte est passé premium, mais son jeton ne le dit pas.
+    app.assistant.nextSendFailure = quotaExceeded({ limit: 3, window: 'total' });
+    app.auth.setRoles(ALICE.id, ['standard', 'premium']);
+
+    await fireEvent.press(screen.getByTestId('composeur-envoyer'));
+
+    // La session se renouvelle une fois, et le message repart seul : la personne ne voit qu'un envoi.
+    expect(await screen.findByText('Akari note ton message…')).toBeOnTheScreen();
+    await waitFor(() =>
+      expect(app.assistant.calls.filter((call) => call === 'send:Une quatrième question')).toHaveLength(2),
+    );
+    expect(app.auth.calls.filter((call) => call === 'refresh')).toHaveLength(1);
+    expect(app.services.session.user?.roles).toEqual(['standard', 'premium']);
+    expect(
+      screen.queryByText('Ton compte me permet 3 réponses, et je te les ai données.'),
+    ).not.toBeOnTheScreen();
+    expect(screen.queryByDisplayValue('Une quatrième question')).not.toBeOnTheScreen();
+  });
+
+  it('donne le moment du retour quand le quota se compte par jour ou par mois', async () => {
+    const app = createTestApp();
+    piano(app);
+    await renderApp(app, '/objectifs/o1/akari');
+    await fireEvent.changeText(await screen.findByLabelText('Réponds à Akari'), 'Encore une');
+    const tenDaysAhead = new Date(Date.now() + 10 * 24 * 60 * 60 * 1000);
+    tenDaysAhead.setUTCHours(0, 0, 0, 0);
+    const refusal = quotaExceeded({ limit: 50, window: 'month', resetsAt: tenDaysAhead.toISOString() });
+    app.assistant.nextSendFailure = refusal;
+
+    await fireEvent.press(screen.getByTestId('composeur-envoyer'));
+
+    const phrase = quotaReply(refusal, new Date());
+    expect(phrase).toContain(
+      'Ton compte me permet 50 réponses par mois, et je te les ai données. Je te retrouve le ',
+    );
+    expect(await screen.findByText(phrase)).toBeOnTheScreen();
+  });
+
+  it('dit qu’il ne peut pas répondre quand aucun rôle n’ouvre Akari', async () => {
+    const app = createTestApp();
+    piano(app);
+    await renderApp(app, '/objectifs/o1/akari');
+    await fireEvent.changeText(await screen.findByLabelText('Réponds à Akari'), 'Tu es là ?');
+    app.assistant.nextSendFailure = 'FORBIDDEN';
+
+    await fireEvent.press(screen.getByTestId('composeur-envoyer'));
+
+    expect(
+      await screen.findByText("Ton compte ne me permet pas de te répondre pour l'instant."),
+    ).toBeOnTheScreen();
+    expect(screen.getByDisplayValue('Tu es là ?')).toBeOnTheScreen();
+  });
+
+  it('retire la réplique quand le quota se relève, sans attendre un envoi', async () => {
+    const app = createTestApp();
+    piano(app);
+    await renderApp(app, '/objectifs/o1/akari');
+    await fireEvent.changeText(await screen.findByLabelText('Réponds à Akari'), 'Encore une');
+    app.assistant.nextSendFailure = quotaExceeded({
+      limit: 10,
+      window: 'day',
+      resetsAt: new Date(Date.now() + HOUR_MS).toISOString(),
+    });
+
+    await fireEvent.press(screen.getByTestId('composeur-envoyer'));
+
+    const phrase = /^Ton compte me permet 10 réponses par jour, et je te les ai données\. Je te retrouve /;
+    expect(await screen.findByText(phrase)).toBeOnTheScreen();
+    await act(async () => {
+      jest.advanceTimersByTime(HOUR_MS - 60_000);
+    });
+    expect(screen.getByText(phrase)).toBeOnTheScreen();
+
+    // L'heure du retour : la phrase qui disait d'attendre s'en va, le message est toujours dans la zone de réponse.
+    await act(async () => {
+      jest.advanceTimersByTime(60_000);
+    });
+    expect(screen.queryByText(phrase)).not.toBeOnTheScreen();
+    expect(screen.getByDisplayValue('Encore une')).toBeOnTheScreen();
+    // La personne a écrit : l'invitation ne revient pas.
+    expect(screen.queryByRole('button', { name: 'Propose-moi des étapes' })).not.toBeOnTheScreen();
+  });
+
+  it('regarde au retour au premier plan si le quota s’est relevé pendant la veille', async () => {
+    const app = createTestApp();
+    piano(app);
+    await renderApp(app, '/objectifs/o1/akari');
+    await fireEvent.changeText(await screen.findByLabelText('Réponds à Akari'), 'Encore une');
+    // Plus loin que ce qu'un minuteur sait attendre : seul le retour au premier plan le dira.
+    const resetsAt = new Date(Date.now() + 40 * DAY_MS);
+    app.assistant.nextSendFailure = quotaExceeded({
+      limit: 50,
+      window: 'month',
+      resetsAt: resetsAt.toISOString(),
+    });
+
+    await fireEvent.press(screen.getByTestId('composeur-envoyer'));
+
+    const phrase = /^Ton compte me permet 50 réponses par mois, et je te les ai données\. Je te retrouve le /;
+    expect(await screen.findByText(phrase)).toBeOnTheScreen();
+    await act(async () => {
+      jest.advanceTimersByTime(HOUR_MS);
+    });
+    expect(screen.getByText(phrase)).toBeOnTheScreen();
+
+    // De retour avant l'heure : la phrase vaut toujours.
+    await appBecomes('background');
+    await appBecomes('active');
+    expect(screen.getByText(phrase)).toBeOnTheScreen();
+
+    // De retour après : elle s'en va.
+    await appBecomes('background');
+    jest.setSystemTime(new Date(resetsAt.getTime() + 1000));
+    await appBecomes('active');
+    expect(screen.queryByText(phrase)).not.toBeOnTheScreen();
+  });
+
+  it('n’invite pas à ce que le compte ne permet pas, et rend l’invitation quand il le permet de nouveau', async () => {
+    const app = createTestApp();
+    piano(app);
+    await renderApp(app, '/objectifs/o1/akari');
+    app.assistant.nextSendFailure = quotaExceeded({
+      limit: 10,
+      window: 'day',
+      resetsAt: new Date(Date.now() + HOUR_MS).toISOString(),
+    });
+
+    await fireEvent.press(await screen.findByRole('button', { name: 'Propose-moi des étapes' }));
+
+    // Sa réplique sur le quota prend la place de l'invitation.
+    const phrase = /^Ton compte me permet 10 réponses par jour, et je te les ai données\. Je te retrouve /;
+    expect(await screen.findByText(phrase)).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Propose-moi des étapes' })).not.toBeOnTheScreen();
+
+    // Le quota se relève : l'invitation revient (son message n'a pas sa place dans la zone de réponse, rien n'est
+    // à réécrire), et il part.
+    await act(async () => {
+      jest.advanceTimersByTime(HOUR_MS);
+    });
+    expect(screen.queryByText(phrase)).not.toBeOnTheScreen();
+    await fireEvent.press(await screen.findByRole('button', { name: 'Propose-moi des étapes' }));
+    expect(await screen.findByText('Akari note ton message…')).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Propose-moi des étapes' })).not.toBeOnTheScreen();
+    expect(app.assistant.calls.filter((call) => call.startsWith('send:Propose-moi des étapes'))).toHaveLength(
+      2,
+    );
+  });
+
+  it('rend l’invitation dont le message n’a pas pu partir, quelle que soit la raison', async () => {
+    const app = createTestApp();
+    piano(app);
+    await renderApp(app, '/objectifs/o1/akari');
+    app.assistant.nextSendFailure = 'TOO_MANY_REQUESTS';
+
+    await fireEvent.press(await screen.findByRole('button', { name: 'Propose-moi des étapes' }));
+
+    expect(
+      await screen.findByText('Beaucoup de messages à la suite. Attends une minute, puis réessaie.'),
+    ).toBeOnTheScreen();
+    expect(await screen.findByRole('button', { name: 'Propose-moi des étapes' })).toBeOnTheScreen();
+  });
+
+  it('signale un envoi trop rapproché par sa raison, pas par une panne de connexion', async () => {
+    const app = createTestApp();
+    piano(app);
+    await renderApp(app, '/objectifs/o1/akari');
+    await fireEvent.changeText(await screen.findByLabelText('Réponds à Akari'), 'Et encore');
+    app.assistant.nextSendFailure = 'TOO_MANY_REQUESTS';
+
+    await fireEvent.press(screen.getByTestId('composeur-envoyer'));
+
+    expect(
+      await screen.findByText('Beaucoup de messages à la suite. Attends une minute, puis réessaie.'),
+    ).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Compris' })).toBeOnTheScreen();
+    expect(screen.getByDisplayValue('Et encore')).toBeOnTheScreen();
   });
 
   it('une lecture partie avant l’envoi n’efface pas la ligne d’état pendant qu’il part', async () => {
